@@ -1,5 +1,33 @@
 import { defineConfig, devices } from '@playwright/test';
 
+function mergeNoProxy(...values: Array<string | undefined>): string {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const val of values) {
+    if (!val) {
+      continue;
+    }
+    for (const part of val.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed.length > 0 && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        tokens.push(trimmed);
+      }
+    }
+  }
+  for (const localHost of ['127.0.0.1', 'localhost']) {
+    if (!seen.has(localHost)) {
+      seen.add(localHost);
+      tokens.push(localHost);
+    }
+  }
+  return tokens.join(',');
+}
+
+const mergedNoProxy = mergeNoProxy(process.env.NO_PROXY, process.env.no_proxy);
+process.env.NO_PROXY = mergedNoProxy;
+process.env.no_proxy = mergedNoProxy;
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,

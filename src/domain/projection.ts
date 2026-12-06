@@ -10,6 +10,7 @@ import {
 } from './inventory';
 import {
   facilityMedicineKey,
+  type DailyUsageObservation,
   type HourlyDemandEntry,
   type ObservedLot,
   type ScenarioInput,
@@ -91,6 +92,17 @@ function sortLotRiskQueue(items: readonly LotRiskItem[]): LotRiskItem[] {
   });
 }
 
+const baselineDemandCache = new WeakMap<
+  BaselineProjectionResult,
+  readonly HourlyDemandEntry[]
+>();
+
+export function getBaselineCombinedHourlyDemand(
+  baseline: BaselineProjectionResult,
+): readonly HourlyDemandEntry[] | undefined {
+  return baselineDemandCache.get(baseline);
+}
+
 export function projectBaselineScenario(
   scenario: ScenarioInput,
   options: ProjectionOptions = {},
@@ -104,10 +116,16 @@ export function projectBaselineScenario(
     explicitPairKeys.add(facilityMedicineKey(entry.facilityId, entry.medicineId));
   }
 
-  // Track which pairs have daily usage history
-  const historyPairKeys = new Set<string>();
+  // Group daily usage history by (facilityId, medicineId) once
+  const historyByPair = new Map<string, DailyUsageObservation[]>();
   for (const obs of scenario.dailyUsageHistory) {
-    historyPairKeys.add(facilityMedicineKey(obs.facilityId, obs.medicineId));
+    const key = facilityMedicineKey(obs.facilityId, obs.medicineId);
+    const list = historyByPair.get(key);
+    if (list) {
+      list.push(obs);
+    } else {
+      historyByPair.set(key, [obs]);
+    }
   }
 
   const forecastsByPair = new Map<string, FacilityMedicineForecast>();
@@ -116,11 +134,12 @@ export function projectBaselineScenario(
   for (const fac of scenario.facilities) {
     for (const med of scenario.medicines) {
       const key = facilityMedicineKey(fac.facilityId, med.medicineId);
-      if (historyPairKeys.has(key)) {
+      const pairHistory = historyByPair.get(key);
+      if (pairHistory) {
         const forecast = generateFacilityMedicineForecast(
           fac.facilityId,
           med.medicineId,
-          scenario.dailyUsageHistory,
+          pairHistory,
           {
             forecastDays,
             ...(options.trailingWindowDays !== undefined
@@ -131,9 +150,10 @@ export function projectBaselineScenario(
         forecastsByPair.set(key, forecast);
 
         if (useForecastFallback && !explicitPairKeys.has(key)) {
-          combinedHourlyDemand.push(
-            ...expandDailyForecastToHourlyDemand(forecast, scenario.horizonHours),
-          );
+          const expanded = expandDailyForecastToHourlyDemand(forecast, scenario.horizonHours);
+          for (let i = 0; i < expanded.length; i++) {
+            combinedHourlyDemand.push(expanded[i]!);
+          }
         }
       }
     }
@@ -165,15 +185,53 @@ export function projectBaselineScenario(
     ),
   );
 
-  // Group hourly points by (facilityId, medicineId)
-  const pointsByPair = new Map<string, FacilityMedicineHourlyPoint[]>();
-  for (const pt of simulation.byFacilityMedicineHour) {
-    const key = facilityMedicineKey(pt.facilityId, pt.medicineId);
-    const list = pointsByPair.get(key);
+  const lotRiskByPair = new Map<string, LotRiskItem[]>();
+  for (const item of allLotRiskItems) {
+    const pairKey = facilityMedicineKey(item.facilityId, item.medicineId);
+    const list = lotRiskByPair.get(pairKey);
     if (list) {
-      list.push(pt);
+      list.push(item);
     } else {
-      pointsByPair.set(key, [pt]);
+      lotRiskByPair.set(pairKey, [item]);
+    }
+  }
+
+  // Group scheduled procurements by (facilityId, medicineId) once
+  const procsByPair = new Map<string, ScenarioInput['scheduledProcurements'][number][]>();
+  for (const proc of scenario.scheduledProcurements) {
+    const key = facilityMedicineKey(proc.facilityId, proc.medicineId);
+    const list = procsByPair.get(key);
+    if (list) {
+      list.push(proc);
+    } else {
+      procsByPair.set(key, [proc]);
+    }
+  }
+
+  // Group hourly points by (facilityId, medicineId) without per-point Map lookups when rectangular
+  const pointsByPair = new Map<string, FacilityMedicineHourlyPoint[]>();
+  const allPoints = simulation.byFacilityMedicineHour;
+  const horizon = scenario.horizonHours;
+  if (horizon > 0 && allPoints.length > 0 && allPoints.length % horizon === 0) {
+    const pairCount = allPoints.length / horizon;
+    for (let pIdx = 0; pIdx < pairCount; pIdx++) {
+      const firstPt = allPoints[pIdx]!;
+      const key = facilityMedicineKey(firstPt.facilityId, firstPt.medicineId);
+      const arr = new Array<FacilityMedicineHourlyPoint>(horizon);
+      for (let h = 0; h < horizon; h++) {
+        arr[h] = allPoints[h * pairCount + pIdx]!;
+      }
+      pointsByPair.set(key, arr);
+    }
+  } else {
+    for (const pt of allPoints) {
+      const key = facilityMedicineKey(pt.facilityId, pt.medicineId);
+      const list = pointsByPair.get(key);
+      if (list) {
+        list.push(pt);
+      } else {
+        pointsByPair.set(key, [pt]);
+      }
     }
   }
 
@@ -183,7 +241,7 @@ export function projectBaselineScenario(
 
   const sortedPairKeys = [...pointsByPair.keys()].sort((a, b) => a.localeCompare(b));
   for (const key of sortedPairKeys) {
-    const hourlyPoints = (pointsByPair.get(key) ?? []).sort((a, b) => a.hour - b.hour);
+    const hourlyPoints = pointsByPair.get(key) ?? [];
     if (hourlyPoints.length === 0) {
       continue;
     }
@@ -217,32 +275,40 @@ export function projectBaselineScenario(
     // Bridge window ends at earliest non-expired procurement arrival strictly after firstShortageHour, or horizonHours
     let bridgeWindowEndHour = scenario.horizonHours;
     if (firstShortageHour !== null) {
-      for (const proc of scenario.scheduledProcurements) {
-        if (
-          proc.facilityId === facilityId &&
-          proc.medicineId === medicineId &&
-          proc.quantityUnits > 0 &&
-          proc.arrivalHour > firstShortageHour &&
-          proc.arrivalHour < bridgeWindowEndHour &&
-          proc.expiryHour > proc.arrivalHour
-        ) {
-          bridgeWindowEndHour = proc.arrivalHour;
+      const pairProcs = procsByPair.get(key);
+      if (pairProcs !== undefined) {
+        for (const proc of pairProcs) {
+          if (
+            proc.quantityUnits > 0 &&
+            proc.arrivalHour > firstShortageHour &&
+            proc.arrivalHour < bridgeWindowEndHour &&
+            proc.expiryHour > proc.arrivalHour
+          ) {
+            bridgeWindowEndHour = proc.arrivalHour;
+          }
         }
       }
     }
 
     let bridgeDemandUnits = 0;
     if (firstShortageHour !== null) {
-      for (const pt of hourlyPoints) {
+      for (let h = firstShortageHour; h < bridgeWindowEndHour && h < hourlyPoints.length; h++) {
+        const pt = hourlyPoints[h]!;
         if (pt.hour >= firstShortageHour && pt.hour < bridgeWindowEndHour) {
           bridgeDemandUnits += pt.unmetUnits;
+        } else {
+          // fallback if non-contiguous
+          for (const item of hourlyPoints) {
+            if (item.hour >= firstShortageHour && item.hour < bridgeWindowEndHour) {
+              bridgeDemandUnits += item.unmetUnits;
+            }
+          }
+          break;
         }
       }
     }
 
-    const pairLots = allLotRiskItems.filter(
-      (item) => item.facilityId === facilityId && item.medicineId === medicineId,
-    );
+    const pairLots = lotRiskByPair.get(key) ?? [];
 
     byFacilityMedicine.push({
       facilityId,
@@ -261,7 +327,7 @@ export function projectBaselineScenario(
     });
   }
 
-  return {
+  const result: BaselineProjectionResult = {
     scenarioId: scenario.scenarioId,
     asOfHour: scenario.asOfHour,
     horizonHours: scenario.horizonHours,
@@ -273,4 +339,6 @@ export function projectBaselineScenario(
     lotRiskQueue: allLotRiskItems,
     simulation,
   };
+  baselineDemandCache.set(result, combinedHourlyDemand);
+  return result;
 }

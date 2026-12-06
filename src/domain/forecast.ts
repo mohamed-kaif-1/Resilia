@@ -78,49 +78,50 @@ interface NonMissingPoint {
   readonly stockoutCensored: boolean;
 }
 
-function selectWindowPoints(
-  points: readonly NonMissingPoint[],
-): { readonly eligible: readonly NonMissingPoint[]; readonly censoredFallbackUsed: boolean } {
-  const uncensored = points.filter((p) => !p.stockoutCensored);
-  if (uncensored.length >= MIN_MODEL_POINTS) {
-    return { eligible: uncensored, censoredFallbackUsed: false };
-  }
-  const hasCensored = points.some((p) => p.stockoutCensored);
-  return { eligible: points, censoredFallbackUsed: hasCensored };
-}
-
 export function forecastTrailingAverageAtOrigin(
   historyBeforeOrigin: readonly DailyUsageObservation[],
   windowDays = DEFAULT_TRAILING_WINDOW_DAYS,
 ): { readonly value: number | null; readonly censoredFallbackUsed: boolean } {
-  const nonMissing: NonMissingPoint[] = [];
-  for (const obs of historyBeforeOrigin) {
-    if (obs.observedUnits !== null) {
-      nonMissing.push({
-        dayIndex: obs.dayIndex,
-        observedUnits: obs.observedUnits,
-        stockoutCensored: obs.stockoutCensored,
-      });
+  const limit = Math.max(1, windowDays);
+  let found = 0;
+  let startIdx = historyBeforeOrigin.length;
+  for (let i = historyBeforeOrigin.length - 1; i >= 0; i--) {
+    if (historyBeforeOrigin[i]!.observedUnits !== null) {
+      found += 1;
+      startIdx = i;
+      if (found === limit) {
+        break;
+      }
     }
   }
-  if (nonMissing.length === 0) {
+  if (found === 0) {
     return { value: null, censoredFallbackUsed: false };
   }
 
-  const windowSlice = nonMissing.slice(-Math.max(1, windowDays));
-  const { eligible, censoredFallbackUsed } = selectWindowPoints(windowSlice);
-  if (eligible.length === 0) {
-    return { value: null, censoredFallbackUsed: false };
+  let allCount = 0;
+  let allSum = 0;
+  let uncensoredCount = 0;
+  let uncensoredSum = 0;
+  let hasCensored = false;
+
+  for (let i = startIdx; i < historyBeforeOrigin.length; i++) {
+    const obs = historyBeforeOrigin[i]!;
+    if (obs.observedUnits !== null) {
+      allCount += 1;
+      allSum += obs.observedUnits;
+      if (obs.stockoutCensored) {
+        hasCensored = true;
+      } else {
+        uncensoredCount += 1;
+        uncensoredSum += obs.observedUnits;
+      }
+    }
   }
 
-  let sum = 0;
-  for (const pt of eligible) {
-    sum += pt.observedUnits;
+  if (uncensoredCount >= MIN_MODEL_POINTS) {
+    return { value: uncensoredSum / uncensoredCount, censoredFallbackUsed: false };
   }
-  return {
-    value: sum / eligible.length,
-    censoredFallbackUsed,
-  };
+  return { value: allSum / allCount, censoredFallbackUsed: hasCensored };
 }
 
 export function forecastSeasonalNaiveAtOrigin(
@@ -130,72 +131,114 @@ export function forecastSeasonalNaiveAtOrigin(
 ): { readonly value: number | null; readonly censoredFallbackUsed: boolean } {
   const lookbackStart = originDayIndex - 14;
   const lookbackEnd = originDayIndex - 1;
+  const seasonalLagDay = originDayIndex + horizonStepK - 1 - 7 * Math.ceil(horizonStepK / 7);
 
-  const inLookback: NonMissingPoint[] = [];
-  const allNonMissing: NonMissingPoint[] = [];
-  for (const obs of historyBeforeOrigin) {
-    if (obs.dayIndex < originDayIndex && obs.observedUnits !== null) {
-      const pt: NonMissingPoint = {
-        dayIndex: obs.dayIndex,
-        observedUnits: obs.observedUnits,
-        stockoutCensored: obs.stockoutCensored,
-      };
-      allNonMissing.push(pt);
-      if (obs.dayIndex >= lookbackStart && obs.dayIndex <= lookbackEnd) {
-        inLookback.push(pt);
+  let allCount = 0;
+  let allUncensoredCount = 0;
+  let hasAllCensored = false;
+  let latestAllVal = 0;
+  let latestUncensoredVal = 0;
+
+  let inLookbackCount = 0;
+  let inLookbackUncensoredCount = 0;
+  let hasInLookbackCensored = false;
+
+  let hasExactAll = false;
+  let exactAllVal = 0;
+  let hasExactUncensored = false;
+  let exactUncensoredVal = 0;
+
+  let hasBestPriorAll = false;
+  let bestPriorAllDay = 0;
+  let bestPriorAllVal = 0;
+  let hasBestPriorUncensored = false;
+  let bestPriorUncensoredDay = 0;
+  let bestPriorUncensoredVal = 0;
+
+  for (let i = 0; i < historyBeforeOrigin.length; i++) {
+    const obs = historyBeforeOrigin[i]!;
+    if (obs.dayIndex >= originDayIndex || obs.observedUnits === null) {
+      continue;
+    }
+    const day = obs.dayIndex;
+    const val = obs.observedUnits;
+    const censored = obs.stockoutCensored;
+
+    allCount += 1;
+    latestAllVal = val;
+    if (censored) {
+      hasAllCensored = true;
+    } else {
+      allUncensoredCount += 1;
+      latestUncensoredVal = val;
+    }
+
+    if (day >= lookbackStart && day <= lookbackEnd) {
+      inLookbackCount += 1;
+      if (censored) {
+        hasInLookbackCensored = true;
+      } else {
+        inLookbackUncensoredCount += 1;
+        if (!hasExactUncensored && day === seasonalLagDay) {
+          hasExactUncensored = true;
+          exactUncensoredVal = val;
+        }
+        if (!hasBestPriorUncensored || day > bestPriorUncensoredDay) {
+          hasBestPriorUncensored = true;
+          bestPriorUncensoredDay = day;
+          bestPriorUncensoredVal = val;
+        }
+      }
+      if (!hasExactAll && day === seasonalLagDay) {
+        hasExactAll = true;
+        exactAllVal = val;
+      }
+      if (!hasBestPriorAll || day > bestPriorAllDay) {
+        hasBestPriorAll = true;
+        bestPriorAllDay = day;
+        bestPriorAllVal = val;
       }
     }
   }
 
-  if (allNonMissing.length === 0) {
+  if (allCount === 0) {
     return { value: null, censoredFallbackUsed: false };
   }
 
-  const { eligible, censoredFallbackUsed } =
-    inLookback.length > 0
-      ? selectWindowPoints(inLookback)
-      : selectWindowPoints(allNonMissing);
-
-  const seasonalLagDay = originDayIndex + horizonStepK - 1 - 7 * Math.ceil(horizonStepK / 7);
-  const exactMatch = eligible.find((pt) => pt.dayIndex === seasonalLagDay);
-  if (exactMatch) {
-    return { value: exactMatch.observedUnits, censoredFallbackUsed };
-  }
-
-  // Fallback to nearest prior eligible non-missing day within [t - 14, t - 1]
-  let bestPrior: NonMissingPoint | undefined;
-  for (const pt of eligible) {
-    if (pt.dayIndex >= lookbackStart && pt.dayIndex <= lookbackEnd) {
-      if (!bestPrior || pt.dayIndex > bestPrior.dayIndex) {
-        bestPrior = pt;
-      }
+  if (inLookbackCount > 0) {
+    if (inLookbackUncensoredCount >= MIN_MODEL_POINTS) {
+      return {
+        value: hasExactUncensored ? exactUncensoredVal : bestPriorUncensoredVal,
+        censoredFallbackUsed: false,
+      };
     }
-  }
-  if (bestPrior) {
-    return { value: bestPrior.observedUnits, censoredFallbackUsed };
+    return {
+      value: hasExactAll ? exactAllVal : bestPriorAllVal,
+      censoredFallbackUsed: hasInLookbackCensored,
+    };
   }
 
-  // Fallback if [t - 14, t - 1] was entirely null: nearest prior eligible observation < origin
-  const latest = eligible[eligible.length - 1];
-  return {
-    value: latest ? latest.observedUnits : null,
-    censoredFallbackUsed,
-  };
+  if (allUncensoredCount >= MIN_MODEL_POINTS) {
+    return { value: latestUncensoredVal, censoredFallbackUsed: false };
+  }
+  return { value: latestAllVal, censoredFallbackUsed: hasAllCensored };
 }
 
-export function forecastAtOrigin(
-  observations: readonly DailyUsageObservation[],
+function forecastAtOriginPrepared(
+  sortedObservations: readonly DailyUsageObservation[],
+  actualByDay: ReadonlyMap<number, number | null>,
   originDayIndex: number,
   model: ForecastModelName,
   horizonDays: number,
-  trailingWindowDays = DEFAULT_TRAILING_WINDOW_DAYS,
+  trailingWindowDays: number,
 ): OriginForecastSlice {
-  // Structural anti-leakage slice: strictly dayIndex < originDayIndex
-  const priorHistory = sliceHistoryBefore(observations, originDayIndex);
-  const actualByDay = new Map<number, number | null>();
-  for (const obs of observations) {
-    actualByDay.set(obs.dayIndex, obs.observedUnits);
+  // Structural anti-leakage slice on pre-sorted observations: strictly dayIndex < originDayIndex
+  let endIdx = sortedObservations.length;
+  while (endIdx > 0 && sortedObservations[endIdx - 1]!.dayIndex >= originDayIndex) {
+    endIdx -= 1;
   }
+  const priorHistory =
+    endIdx === sortedObservations.length ? sortedObservations : sortedObservations.slice(0, endIdx);
 
   let censoredFallbackUsed = false;
   const predictions: Array<{
@@ -237,6 +280,28 @@ export function forecastAtOrigin(
     predictions,
     censoredFallbackUsed,
   };
+}
+
+export function forecastAtOrigin(
+  observations: readonly DailyUsageObservation[],
+  originDayIndex: number,
+  model: ForecastModelName,
+  horizonDays: number,
+  trailingWindowDays = DEFAULT_TRAILING_WINDOW_DAYS,
+): OriginForecastSlice {
+  const priorHistory = sliceHistoryBefore(observations, originDayIndex);
+  const actualByDay = new Map<number, number | null>();
+  for (const obs of observations) {
+    actualByDay.set(obs.dayIndex, obs.observedUnits);
+  }
+  return forecastAtOriginPrepared(
+    priorHistory,
+    actualByDay,
+    originDayIndex,
+    model,
+    horizonDays,
+    trailingWindowDays,
+  );
 }
 
 function computePercentile80(values: readonly number[]): number {
@@ -338,8 +403,14 @@ export function generateFacilityMedicineForecast(
   }
 
   const eligibleOrigins: number[] = [];
+  let priorNonMissingCount = 0;
   for (let t = firstOrigin; t <= -1; t++) {
-    const priorNonMissingCount = nonMissingPoints.filter((p) => p.dayIndex < t).length;
+    while (
+      priorNonMissingCount < nonMissingPoints.length &&
+      nonMissingPoints[priorNonMissingCount]!.dayIndex < t
+    ) {
+      priorNonMissingCount += 1;
+    }
     if (priorNonMissingCount < MIN_MODEL_POINTS) {
       continue;
     }
@@ -382,7 +453,14 @@ export function generateFacilityMedicineForecast(
     let anyCensoredFallback = false;
 
     for (const origin of selectionOrigins) {
-      const slice = forecastAtOrigin(series, origin, model, evaluatedHorizonDays, trailingWindowDays);
+      const slice = forecastAtOriginPrepared(
+        series,
+        actualByDay,
+        origin,
+        model,
+        evaluatedHorizonDays,
+        trailingWindowDays,
+      );
       if (slice.censoredFallbackUsed) {
         anyCensoredFallback = true;
       }
@@ -427,8 +505,9 @@ export function generateFacilityMedicineForecast(
   let heldOutCensoredFallback = false;
 
   for (const origin of heldBackOrigins) {
-    const slice = forecastAtOrigin(
+    const slice = forecastAtOriginPrepared(
       series,
+      actualByDay,
       origin,
       selectedModel,
       evaluatedHorizonDays,
@@ -458,7 +537,14 @@ export function generateFacilityMedicineForecast(
     heldOutSampleSize >= 5 ? heldOutCoveredCount / heldOutSampleSize : null;
 
   // Produce forward daily forecasts starting at origin t = 0
-  const forwardSlice = forecastAtOrigin(series, 0, selectedModel, forecastDays, trailingWindowDays);
+  const forwardSlice = forecastAtOriginPrepared(
+    series,
+    actualByDay,
+    0,
+    selectedModel,
+    forecastDays,
+    trailingWindowDays,
+  );
   const dailyForecasts: DailyForecastPoint[] = forwardSlice.predictions.map((pred, dayOffset) => {
     const pointRaw = Math.max(0, pred.predictedRaw);
     const pointUnits = Math.max(0, Math.round(pointRaw));
@@ -526,7 +612,8 @@ export function expandDailyForecastToHourlyDemand(
       forecast.dailyForecasts[day] ??
       forecast.dailyForecasts[forecast.dailyForecasts.length - 1];
     const dailyTotal = dailyPoint?.pointUnits ?? 0;
-    const hours = allocateDailyForecastToHours(dailyTotal);
+    const base = Math.floor(dailyTotal / 24);
+    const rem = dailyTotal % 24;
     for (let hourInDay = 0; hourInDay < 24; hourInDay++) {
       const hour = day * 24 + hourInDay;
       if (hour >= horizonHours) {
@@ -536,7 +623,7 @@ export function expandDailyForecastToHourlyDemand(
         facilityId: forecast.facilityId,
         medicineId: forecast.medicineId,
         hour,
-        demandUnits: hours[hourInDay]!,
+        demandUnits: hourInDay < rem ? base + 1 : base,
       });
     }
   }

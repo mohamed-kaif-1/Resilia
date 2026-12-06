@@ -1,5 +1,6 @@
 import {
-  allocateTransfers,
+  allocateTransfersWithContext,
+  prepareAllocationContext,
   type AllocationResult,
   type RejectedTransferOption,
   type ShortageRequest,
@@ -11,7 +12,11 @@ import {
   type InventorySimulationResult,
 } from './inventory';
 import { planProcurement, type ProcurementPlanResult } from './procurement';
-import { projectBaselineScenario, type BaselineProjectionResult } from './projection';
+import {
+  getBaselineCombinedHourlyDemand,
+  projectBaselineScenario,
+  type BaselineProjectionResult,
+} from './projection';
 import { evaluateDonorReserve } from './reserve';
 import {
   facilityMedicineKey,
@@ -242,32 +247,24 @@ function computeRealizedPhysicalTransfers(
 
 function countPhysicalReserveBreaches(params: {
   readonly transferQtyByLot: ReadonlyMap<string, number>;
-  readonly physicalLots: readonly ObservedLot[];
-  readonly reserveRules: readonly DonorReserveRule[];
-  readonly hourlyDemand: readonly HourlyDemandEntry[];
+  readonly lotsById: ReadonlyMap<string, ObservedLot>;
+  readonly physicalLotsByPair: ReadonlyMap<string, readonly ObservedLot[]>;
+  readonly reserveRuleByPair: ReadonlyMap<string, DonorReserveRule>;
+  readonly hourlyDemandByPair: ReadonlyMap<string, readonly HourlyDemandEntry[]>;
   readonly defaultProtectionWindowHours: number;
   readonly checkAvailableOverflow: boolean;
 }): number {
   const {
     transferQtyByLot,
-    physicalLots,
-    reserveRules,
-    hourlyDemand,
+    lotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    hourlyDemandByPair,
     defaultProtectionWindowHours,
     checkAvailableOverflow,
   } = params;
 
-  const reserveRuleByPair = new Map<string, DonorReserveRule>();
-  for (const rule of reserveRules) {
-    reserveRuleByPair.set(facilityMedicineKey(rule.facilityId, rule.medicineId), rule);
-  }
-
   const outboundPairs = new Set<string>();
-  const lotsById = new Map<string, ObservedLot>();
-  for (const lot of physicalLots) {
-    lotsById.set(lot.lotId, lot);
-  }
-
   let breaches = 0;
   const overflowPairs = new Set<string>();
 
@@ -300,8 +297,8 @@ function countPhysicalReserveBreaches(params: {
     const evalResult = evaluateDonorReserve({
       facilityId,
       medicineId,
-      donorLots: physicalLots,
-      hourlyDemand,
+      donorLots: physicalLotsByPair.get(pairKey) ?? [],
+      hourlyDemand: hourlyDemandByPair.get(pairKey) ?? [],
       proposedTransfersByLot: transferQtyByLot,
       defaultProtectionWindowHours,
       ...(reserveRule !== undefined ? { reserveRule } : {}),
@@ -323,16 +320,44 @@ function runProcurementOnSimulation(
   const plans: ProcurementPlanResult[] = [];
   let totalBridgeGapUnits = 0;
 
+  const timelinesByPair = new Map<string, number[]>();
+  for (const pair of baseline.byFacilityMedicine) {
+    if (pair.firstShortageHour !== null) {
+      timelinesByPair.set(
+        facilityMedicineKey(pair.facilityId, pair.medicineId),
+        new Array<number>(scenario.horizonHours).fill(0),
+      );
+    }
+  }
+
+  if (timelinesByPair.size > 0) {
+    const pairCount = baseline.byFacilityMedicine.length;
+    const points = simulation.byFacilityMedicineHour;
+    if (pairCount > 0 && points.length === pairCount * scenario.horizonHours) {
+      for (let pIdx = 0; pIdx < pairCount; pIdx++) {
+        const firstPt = points[pIdx]!;
+        const timeline = timelinesByPair.get(facilityMedicineKey(firstPt.facilityId, firstPt.medicineId));
+        if (timeline !== undefined) {
+          for (let h = 0; h < scenario.horizonHours; h++) {
+            timeline[h] = points[h * pairCount + pIdx]!.unmetUnits;
+          }
+        }
+      }
+    } else {
+      for (const pt of points) {
+        const timeline = timelinesByPair.get(facilityMedicineKey(pt.facilityId, pt.medicineId));
+        if (timeline !== undefined) {
+          timeline[pt.hour] = pt.unmetUnits;
+        }
+      }
+    }
+  }
+
   for (const pair of baseline.byFacilityMedicine) {
     if (pair.firstShortageHour === null) {
       continue;
     }
-    const timeline = new Array<number>(scenario.horizonHours).fill(0);
-    for (const pt of simulation.byFacilityMedicineHour) {
-      if (pt.facilityId === pair.facilityId && pt.medicineId === pair.medicineId) {
-        timeline[pt.hour] = pt.unmetUnits;
-      }
-    }
+    const timeline = timelinesByPair.get(facilityMedicineKey(pair.facilityId, pair.medicineId))!;
     const plan = planProcurement({
       facilityId: pair.facilityId,
       medicineId: pair.medicineId,
@@ -355,7 +380,11 @@ function finalizePolicyRun(params: {
   readonly scenario: ScenarioInput;
   readonly baseline: BaselineProjectionResult;
   readonly combinedHourlyDemand: readonly HourlyDemandEntry[];
-  readonly physicalLots: readonly ObservedLot[];
+  readonly physicalLotsById: ReadonlyMap<string, ObservedLot>;
+  readonly physicalLotsByPair: ReadonlyMap<string, readonly ObservedLot[]>;
+  readonly reserveRuleByPair: ReadonlyMap<string, DonorReserveRule>;
+  readonly reserveHourlyDemandByPair: ReadonlyMap<string, readonly HourlyDemandEntry[]>;
+  readonly worldTruthList: readonly WorldLotTruth[];
   readonly truthByLotId: ReadonlyMap<string, WorldLotTruth>;
   readonly allocation: AllocationResult;
   readonly verification: VerificationPlanResult | null;
@@ -369,7 +398,11 @@ function finalizePolicyRun(params: {
     scenario,
     baseline,
     combinedHourlyDemand,
-    physicalLots,
+    physicalLotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    reserveHourlyDemandByPair,
+    worldTruthList,
     truthByLotId,
     allocation,
     verification,
@@ -389,9 +422,10 @@ function finalizePolicyRun(params: {
 
   const proposedReserveBreaches = countPhysicalReserveBreaches({
     transferQtyByLot: proposedQtyByLot,
-    physicalLots,
-    reserveRules: scenario.reserveRules ?? [],
-    hourlyDemand: combinedHourlyDemand,
+    lotsById: physicalLotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    hourlyDemandByPair: reserveHourlyDemandByPair,
     defaultProtectionWindowHours,
     checkAvailableOverflow: true,
   });
@@ -404,20 +438,13 @@ function finalizePolicyRun(params: {
 
   const realizedReserveBreaches = countPhysicalReserveBreaches({
     transferQtyByLot: realizedQtyByLot,
-    physicalLots,
-    reserveRules: scenario.reserveRules ?? [],
-    hourlyDemand: combinedHourlyDemand,
+    lotsById: physicalLotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    hourlyDemandByPair: reserveHourlyDemandByPair,
     defaultProtectionWindowHours,
     checkAvailableOverflow: false,
   });
-
-  const worldTruthList: WorldLotTruth[] =
-    scenario.worldTruth !== undefined
-      ? [...scenario.worldTruth]
-      : scenario.observedLots.map((l) => ({
-          lotId: l.lotId,
-          physicalTotalUnits: l.observedTotalUnits,
-        }));
 
   const simulation = simulatePhysicalLedger({
     horizonHours: scenario.horizonHours,
@@ -516,7 +543,8 @@ export function evaluatePairedPolicies(
   options: PolicyEvaluationOptions = {},
 ): ScenarioPolicyComparison {
   const baseline = projectBaselineScenario(scenario);
-  const combinedHourlyDemand = buildCombinedHourlyDemand(baseline);
+  const combinedHourlyDemand =
+    getBaselineCombinedHourlyDemand(baseline) ?? buildCombinedHourlyDemand(baseline);
   const requests = buildShortageRequests(scenario, baseline);
   const truthByLotId = getTruthMap(scenario.worldTruth);
   const physicalLots = buildPhysicalLots(scenario.observedLots, truthByLotId);
@@ -526,30 +554,98 @@ export function evaluatePairedPolicies(
   const defaultProtectionWindowHours = options.defaultProtectionWindowHours ?? 0;
   const procurementConfig = options.procurementConfig ?? DEFAULT_PROCUREMENT_CONFIG;
 
+  let maxProtectionWindowHours = defaultProtectionWindowHours;
+  if (scenario.reserveRules !== undefined) {
+    for (const rule of scenario.reserveRules) {
+      if (
+        rule.protectionWindowHours !== undefined &&
+        rule.protectionWindowHours > maxProtectionWindowHours
+      ) {
+        maxProtectionWindowHours = rule.protectionWindowHours;
+      }
+    }
+  }
+  const reserveHourlyDemand =
+    maxProtectionWindowHours > 0
+      ? combinedHourlyDemand.filter((entry) => entry.hour >= 0 && entry.hour < maxProtectionWindowHours)
+      : [];
+
+  const physicalLotsById = new Map<string, ObservedLot>();
+  const physicalLotsByPair = new Map<string, ObservedLot[]>();
+  for (const lot of physicalLots) {
+    physicalLotsById.set(lot.lotId, lot);
+    const k = facilityMedicineKey(lot.facilityId, lot.medicineId);
+    const list = physicalLotsByPair.get(k);
+    if (list) {
+      list.push(lot);
+    } else {
+      physicalLotsByPair.set(k, [lot]);
+    }
+  }
+  const reserveRuleByPair = new Map<string, DonorReserveRule>();
+  for (const rule of scenario.reserveRules ?? []) {
+    reserveRuleByPair.set(facilityMedicineKey(rule.facilityId, rule.medicineId), rule);
+  }
+  const reserveHourlyDemandByPair = new Map<string, HourlyDemandEntry[]>();
+  for (const entry of reserveHourlyDemand) {
+    const k = facilityMedicineKey(entry.facilityId, entry.medicineId);
+    const list = reserveHourlyDemandByPair.get(k);
+    if (list) {
+      list.push(entry);
+    } else {
+      reserveHourlyDemandByPair.set(k, [entry]);
+    }
+  }
+  const worldTruthList: WorldLotTruth[] =
+    scenario.worldTruth !== undefined
+      ? [...scenario.worldTruth]
+      : scenario.observedLots.map((l) => ({
+          lotId: l.lotId,
+          physicalTotalUnits: l.observedTotalUnits,
+        }));
+
   // 1. Ledger-only: acts on observedTotalUnits without verification (zero checks)
-  const ledgerAllConfirmed = new Set<string>(scenario.observedLots.map((l) => l.lotId));
-  const ledgerAllocation = allocateTransfers({
-    asOfHour: scenario.asOfHour,
+  const sharedContext = prepareAllocationContext({
     facilities: scenario.facilities,
     medicines: scenario.medicines,
     observedLots: scenario.observedLots,
     routes: scenario.routes,
     requests,
     ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: combinedHourlyDemand,
-    ...(scenario.staleThresholdHours !== undefined
-      ? { staleThresholdHours: scenario.staleThresholdHours }
-      : {}),
-    defaultProtectionWindowHours,
-    confirmedLotIds: ledgerAllConfirmed,
+    hourlyDemand: reserveHourlyDemand,
   });
+
+  const ledgerAllConfirmed = new Set<string>(scenario.observedLots.map((l) => l.lotId));
+  const ledgerAllocation = allocateTransfersWithContext(
+    {
+      asOfHour: scenario.asOfHour,
+      facilities: scenario.facilities,
+      medicines: scenario.medicines,
+      observedLots: scenario.observedLots,
+      routes: scenario.routes,
+      requests,
+      ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
+      hourlyDemand: reserveHourlyDemand,
+      ...(scenario.staleThresholdHours !== undefined
+        ? { staleThresholdHours: scenario.staleThresholdHours }
+        : {}),
+      defaultProtectionWindowHours,
+      confirmedLotIds: ledgerAllConfirmed,
+    },
+    sharedContext,
+    true,
+  );
 
   const ledgerOnlyResult = finalizePolicyRun({
     policy: 'ledger-only',
     scenario,
     baseline,
     combinedHourlyDemand,
-    physicalLots,
+    physicalLotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    reserveHourlyDemandByPair,
+    worldTruthList,
     truthByLotId,
     allocation: ledgerAllocation,
     verification: null,
@@ -579,25 +675,32 @@ export function evaluatePairedPolicies(
     routes: scenario.routes,
     requests,
     ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: combinedHourlyDemand,
+    hourlyDemand: reserveHourlyDemand,
     defaultProtectionWindowHours,
     ...(options.expectedConfirmationHours !== undefined
       ? { expectedConfirmationHours: options.expectedConfirmationHours }
       : {}),
+    precomputedContext: sharedContext,
   });
 
-  const candidateDonorLotIds = new Set<string>(
-    scenario.observedLots
-      .filter((lot) =>
-        requests.some(
-          (req) =>
-            req.medicineId === lot.medicineId &&
-            req.facilityId !== lot.facilityId &&
-            req.unmetUnits > 0,
-        ),
-      )
-      .map((lot) => lot.lotId),
-  );
+  const candidateDonorLotIds = new Set<string>();
+  const requestFacilitiesByMed = new Map<string, Set<string>>();
+  for (const req of requests) {
+    if (req.unmetUnits > 0) {
+      let set = requestFacilitiesByMed.get(req.medicineId);
+      if (set === undefined) {
+        set = new Set<string>();
+        requestFacilitiesByMed.set(req.medicineId, set);
+      }
+      set.add(req.facilityId);
+    }
+  }
+  for (const lot of scenario.observedLots) {
+    const facSet = requestFacilitiesByMed.get(lot.medicineId);
+    if (facSet !== undefined && (facSet.size > 1 || !facSet.has(lot.facilityId))) {
+      candidateDonorLotIds.add(lot.lotId);
+    }
+  }
 
   // Every ranked check + every late excluded check on a candidate donor lot was attempted
   const alwaysCheckedLotIds = new Set<string>([
@@ -641,12 +744,14 @@ export function evaluatePairedPolicies(
     routes: scenario.routes,
     requests,
     ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: combinedHourlyDemand,
+    hourlyDemand: reserveHourlyDemand,
     defaultProtectionWindowHours,
     ...(options.expectedConfirmationHours !== undefined
       ? { expectedConfirmationHours: options.expectedConfirmationHours }
       : {}),
     revealedCounts: alwaysRevealedCounts,
+    precomputedPrePlan: alwaysPrePlan,
+    precomputedContext: sharedContext,
   });
 
   const alwaysConfirmResult = finalizePolicyRun({
@@ -654,7 +759,11 @@ export function evaluatePairedPolicies(
     scenario,
     baseline,
     combinedHourlyDemand,
-    physicalLots,
+    physicalLotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    reserveHourlyDemandByPair,
+    worldTruthList,
     truthByLotId,
     allocation: alwaysPlan.finalAllocation,
     verification: alwaysPlan,
@@ -679,11 +788,12 @@ export function evaluatePairedPolicies(
     routes: scenario.routes,
     requests,
     ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: combinedHourlyDemand,
+    hourlyDemand: reserveHourlyDemand,
     defaultProtectionWindowHours,
     ...(options.expectedConfirmationHours !== undefined
       ? { expectedConfirmationHours: options.expectedConfirmationHours }
       : {}),
+    precomputedContext: sharedContext,
   });
 
   const targetedCheckedLotIds = new Set<string>(
@@ -721,12 +831,14 @@ export function evaluatePairedPolicies(
     routes: scenario.routes,
     requests,
     ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: combinedHourlyDemand,
+    hourlyDemand: reserveHourlyDemand,
     defaultProtectionWindowHours,
     ...(options.expectedConfirmationHours !== undefined
       ? { expectedConfirmationHours: options.expectedConfirmationHours }
       : {}),
     revealedCounts: targetedRevealedCounts,
+    precomputedPrePlan: targetedPrePlan,
+    precomputedContext: sharedContext,
   });
 
   const targetedResult = finalizePolicyRun({
@@ -734,7 +846,11 @@ export function evaluatePairedPolicies(
     scenario,
     baseline,
     combinedHourlyDemand,
-    physicalLots,
+    physicalLotsById,
+    physicalLotsByPair,
+    reserveRuleByPair,
+    reserveHourlyDemandByPair,
+    worldTruthList,
     truthByLotId,
     allocation: targetedPlan.finalAllocation,
     verification: targetedPlan,

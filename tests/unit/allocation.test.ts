@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { allocateTransfers } from '../../src/domain/allocation';
+import {
+  allocateTransfers,
+  allocateTransfersWithContext,
+  prepareAllocationContext,
+} from '../../src/domain/allocation';
 import type { Facility, Medicine, ObservedLot, Route } from '../../src/domain/types';
 
 const facilities: Facility[] = [
@@ -342,5 +346,26 @@ describe('Shared-ledger multi-request allocation', () => {
     expect(
       result.rejectedOptions.find((r) => r.lotId === 'LOT-C1')?.reasons.map((r) => r.code),
     ).toEqual(['STALE_COUNT']);
+
+    // Verify non-diagnostic fast path matches diagnostic path without lotOverride
+    const fastInput = {
+      asOfHour: 24,
+      staleThresholdHours: 12,
+      facilities,
+      medicines,
+      observedLots: lots,
+      routes,
+      confirmedLotIds: new Set(['LOT-B1']),
+      excludedLotIds: new Set(['LOT-C1']),
+      requests: [{ requestId: 'REQ-1', facilityId: 'A', medicineId: 'X', needByHour: 36, unmetUnits: 10 }],
+    };
+    const fastResult = allocateTransfersWithContext(
+      fastInput,
+      prepareAllocationContext(fastInput),
+      false,
+    );
+    expect(fastResult.proposals).toEqual(result.proposals);
+    expect(fastResult.totalAllocatedUnits).toBe(result.totalAllocatedUnits);
+    expect(fastResult.totalRemainingUnmetUnits).toBe(result.totalRemainingUnmetUnits);
   });
 });

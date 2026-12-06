@@ -1,5 +1,7 @@
 import {
-  allocateTransfers,
+  allocateTransfersWithContext,
+  prepareAllocationContext,
+  type AllocationContext,
   type AllocationResult,
   type ShortageRequest,
 } from './allocation';
@@ -11,6 +13,7 @@ import {
   reasonVerificationUnneeded,
 } from './reasons';
 import {
+  facilityMedicineKey,
   MAX_CANDIDATE_CHECKS,
   type DecisionReason,
   type DonorReserveRule,
@@ -44,6 +47,8 @@ export interface VerificationInput {
   readonly confirmedLotIds?: ReadonlySet<string>;
   readonly expectedConfirmationHours?: ReadonlyMap<string, number>;
   readonly revealedCounts?: readonly RevealedLotCount[];
+  readonly precomputedPrePlan?: VerificationPlanResult;
+  readonly precomputedContext?: AllocationContext;
 }
 
 export interface RankedVerificationCheck {
@@ -124,52 +129,75 @@ function getPlausibleBounds(lot: ObservedLot): { readonly low: number; readonly 
   return { low, high };
 }
 
+const verificationContextCache = new WeakMap<VerificationPlanResult, AllocationContext>();
+
 function checkArrivalFeasibilityAfterConfirmation(
   lot: ObservedLot,
   confirmationHour: number,
   asOfHour: number,
   dispatchCutoffHour: number,
-  routes: readonly Route[],
-  requests: readonly ShortageRequest[],
-): { readonly timely: boolean; readonly minArrivalHourAfterCheck: number | null; readonly maxNeedByHour: number } {
+  routesByEndpoints: ReadonlyMap<string, readonly Route[]>,
+  medicineRequests: readonly ShortageRequest[],
+): {
+  readonly timely: boolean;
+  readonly hasAvailableRoute: boolean;
+  readonly minArrivalHourAfterCheck: number | null;
+  readonly maxNeedByHour: number;
+} {
   const postCheckDispatchHour = Math.max(asOfHour, confirmationHour);
   let minArrivalHour: number | null = null;
   let maxNeedByHour = 0;
   let anyRouteExists = false;
   let anyTimelyArrival = false;
 
-  for (const req of requests) {
-    if (req.medicineId !== lot.medicineId || req.facilityId === lot.facilityId || req.unmetUnits <= 0) {
+  for (const req of medicineRequests) {
+    if (req.facilityId === lot.facilityId) {
       continue;
     }
     if (req.needByHour > maxNeedByHour) {
       maxNeedByHour = req.needByHour;
     }
-    for (const route of routes) {
-      if (
-        route.available &&
-        route.fromFacilityId === lot.facilityId &&
-        route.toFacilityId === req.facilityId
-      ) {
-        anyRouteExists = true;
-        const arrival = postCheckDispatchHour + route.travelHours;
-        if (minArrivalHour === null || arrival < minArrivalHour) {
-          minArrivalHour = arrival;
-        }
-        if (arrival <= req.needByHour) {
-          anyTimelyArrival = true;
+    const matchingRoutes = routesByEndpoints.get(
+      facilityMedicineKey(lot.facilityId, req.facilityId),
+    );
+    if (matchingRoutes !== undefined) {
+      for (const route of matchingRoutes) {
+        if (route.available) {
+          anyRouteExists = true;
+          const arrival = postCheckDispatchHour + route.travelHours;
+          if (minArrivalHour === null || arrival < minArrivalHour) {
+            minArrivalHour = arrival;
+          }
+          if (arrival <= req.needByHour) {
+            anyTimelyArrival = true;
+          }
         }
       }
     }
   }
 
   if (confirmationHour > dispatchCutoffHour) {
-    return { timely: false, minArrivalHourAfterCheck: minArrivalHour, maxNeedByHour };
+    return {
+      timely: false,
+      hasAvailableRoute: anyRouteExists,
+      minArrivalHourAfterCheck: minArrivalHour,
+      maxNeedByHour,
+    };
   }
   if (anyRouteExists && !anyTimelyArrival) {
-    return { timely: false, minArrivalHourAfterCheck: minArrivalHour, maxNeedByHour };
+    return {
+      timely: false,
+      hasAvailableRoute: anyRouteExists,
+      minArrivalHourAfterCheck: minArrivalHour,
+      maxNeedByHour,
+    };
   }
-  return { timely: true, minArrivalHourAfterCheck: minArrivalHour, maxNeedByHour };
+  return {
+    timely: true,
+    hasAvailableRoute: anyRouteExists,
+    minArrivalHourAfterCheck: minArrivalHour,
+    maxNeedByHour,
+  };
 }
 
 function sumLotAllocatedUnits(allocation: AllocationResult, lotId: string): number {
@@ -200,6 +228,8 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
     confirmedLotIds,
     expectedConfirmationHours,
     revealedCounts = [],
+    precomputedPrePlan,
+    precomputedContext,
   } = input;
 
   const staleLotIds: string[] = [];
@@ -215,188 +245,253 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
     }
   }
 
-  const reasons: DecisionReason[] = [];
-  const candidatesToRank: Omit<RankedVerificationCheck, 'rank'>[] = [];
-  const excludedChecks: RejectedVerificationCheck[] = [];
+  const baseContext =
+    precomputedContext !== undefined
+      ? precomputedContext
+      : precomputedPrePlan !== undefined
+        ? verificationContextCache.get(precomputedPrePlan)!
+        : prepareAllocationContext({
+            facilities,
+            medicines,
+            observedLots,
+            routes,
+            requests,
+            reserveRules,
+            hourlyDemand,
+          });
 
+  const requestsByMedicine = new Map<string, ShortageRequest[]>();
   for (const lot of observedLots) {
-    const isStale = staleLotSet.has(lot.lotId);
-    if (!isStale && !alwaysConfirm) {
-      continue;
+    requestsByMedicine.set(lot.medicineId, []);
+  }
+  for (const req of requests) {
+    if (req.unmetUnits > 0) {
+      const list = requestsByMedicine.get(req.medicineId);
+      if (list !== undefined) {
+        list.push(req);
+      }
     }
+  }
 
-    if (isStale) {
-      reasons.push(
-        reasonStaleCount({
+  let rankedChecks: RankedVerificationCheck[];
+  let excludedChecks: RejectedVerificationCheck[];
+  let preRevealAllocation: AllocationResult;
+  let reasons: DecisionReason[];
+
+  if (precomputedPrePlan !== undefined) {
+    rankedChecks = [...precomputedPrePlan.rankedChecks];
+    excludedChecks = [...precomputedPrePlan.excludedChecks];
+    preRevealAllocation = precomputedPrePlan.preRevealAllocation;
+    reasons = [...precomputedPrePlan.reasons];
+  } else {
+    const checkContextByHour = new Map<number, AllocationContext>();
+
+    reasons = [];
+    const candidatesToRank: Omit<RankedVerificationCheck, 'rank'>[] = [];
+    excludedChecks = [];
+
+    for (let lotIdx = 0; lotIdx < observedLots.length; lotIdx++) {
+      const lot = observedLots[lotIdx]!;
+      const isStale = staleLotSet.has(lot.lotId);
+      if (!isStale && !alwaysConfirm) {
+        continue;
+      }
+
+      if (isStale) {
+        reasons.push(
+          reasonStaleCount({
+            lotId: lot.lotId,
+            facilityId: lot.facilityId,
+            countAgeHours: Math.max(0, asOfHour - lot.countTimestampHour),
+            staleThresholdHours: staleThresholdHours !== undefined ? staleThresholdHours : null,
+            verificationRequired: lot.verificationRequired === true,
+          }),
+        );
+      }
+
+      const expectedConfirmationHour =
+        expectedConfirmationHours !== undefined && expectedConfirmationHours.has(lot.lotId)
+          ? expectedConfirmationHours.get(lot.lotId)!
+          : defaultConfirmationHour;
+
+      const timing = checkArrivalFeasibilityAfterConfirmation(
+        lot,
+        expectedConfirmationHour,
+        asOfHour,
+        dispatchCutoffHour,
+        baseContext.routesByEndpoints,
+        requestsByMedicine.get(lot.medicineId)!,
+      );
+
+      if (!timing.timely) {
+        const lateReason = reasonCheckTooLate({
           lotId: lot.lotId,
           facilityId: lot.facilityId,
-          countAgeHours: Math.max(0, asOfHour - lot.countTimestampHour),
-          staleThresholdHours: staleThresholdHours !== undefined ? staleThresholdHours : null,
-          verificationRequired: lot.verificationRequired === true,
-        }),
-      );
-    }
+          expectedConfirmationHour,
+          dispatchCutoffHour,
+          arrivalHourAfterCheck: timing.minArrivalHourAfterCheck,
+          needByHour: timing.maxNeedByHour,
+        });
+        reasons.push(lateReason);
+        excludedChecks.push({
+          lotId: lot.lotId,
+          donorFacilityId: lot.facilityId,
+          medicineId: lot.medicineId,
+          expectedConfirmationHour,
+          decisionSwingUnits: 0,
+          reason: lateReason,
+        });
+        continue;
+      }
 
-    const expectedConfirmationHour =
-      expectedConfirmationHours !== undefined && expectedConfirmationHours.has(lot.lotId)
-        ? expectedConfirmationHours.get(lot.lotId)!
-        : defaultConfirmationHour;
+      const bounds = getPlausibleBounds(lot);
+      let lowAllocatedUnits = 0;
+      let highAllocatedUnits = 0;
 
-    const timing = checkArrivalFeasibilityAfterConfirmation(
-      lot,
-      expectedConfirmationHour,
-      asOfHour,
-      dispatchCutoffHour,
-      routes,
-      requests,
-    );
+      if (timing.hasAvailableRoute) {
+        const postCheckDispatchHour = Math.max(asOfHour, expectedConfirmationHour);
+        let checkContext = checkContextByHour.get(postCheckDispatchHour);
+        if (checkContext === undefined) {
+          const checkSortedRequests = baseContext.sortedRequests.map((req) => ({
+            ...req,
+            dispatchHour: Math.max(
+              req.dispatchHour !== undefined ? req.dispatchHour : asOfHour,
+              postCheckDispatchHour,
+            ),
+          }));
+          checkContext = {
+            ...baseContext,
+            sortedRequests: checkSortedRequests,
+            staticCandidatesByRequest: undefined,
+          };
+          checkContextByHour.set(postCheckDispatchHour, checkContext);
+        }
 
-    if (!timing.timely) {
-      const lateReason = reasonCheckTooLate({
-        lotId: lot.lotId,
-        facilityId: lot.facilityId,
-        expectedConfirmationHour,
-        dispatchCutoffHour,
-        arrivalHourAfterCheck: timing.minArrivalHourAfterCheck,
-        needByHour: timing.maxNeedByHour,
-      });
-      reasons.push(lateReason);
-      excludedChecks.push({
+        const resolvedCheckContext = checkContext;
+        const onlyCandidateLotIdx =
+          initialConfirmedSet.size === 0 ? lotIdx : undefined;
+
+        const evalAtCount = (observedUnits: number): number => {
+          const sim = allocateTransfersWithContext(
+            {
+              asOfHour,
+              facilities,
+              medicines,
+              observedLots,
+              routes,
+              requests: resolvedCheckContext.sortedRequests,
+              reserveRules,
+              hourlyDemand,
+              defaultProtectionWindowHours,
+              confirmedLotIds: initialConfirmedSet,
+              excludedLotIds: staleLotSet,
+              unexcludedLotId: lot.lotId,
+              extraConfirmedLotId: lot.lotId,
+              lotOverride: { lotIdx, lot: { ...lot, observedTotalUnits: observedUnits } },
+              ...(onlyCandidateLotIdx !== undefined ? { onlyCandidateLotIdx } : {}),
+            },
+            resolvedCheckContext,
+            false,
+          );
+          return sumLotAllocatedUnits(sim, lot.lotId);
+        };
+
+        lowAllocatedUnits = evalAtCount(bounds.low);
+        highAllocatedUnits = evalAtCount(bounds.high);
+      }
+      const decisionSwingUnits = Math.abs(highAllocatedUnits - lowAllocatedUnits);
+
+      if (decisionSwingUnits === 0 && !alwaysConfirm) {
+        const unneededReason = reasonVerificationUnneeded({
+          lotId: lot.lotId,
+          donorFacilityId: lot.facilityId,
+          decisionSwingUnits,
+        });
+        reasons.push(unneededReason);
+        excludedChecks.push({
+          lotId: lot.lotId,
+          donorFacilityId: lot.facilityId,
+          medicineId: lot.medicineId,
+          expectedConfirmationHour,
+          decisionSwingUnits,
+          reason: unneededReason,
+        });
+        continue;
+      }
+
+      candidatesToRank.push({
         lotId: lot.lotId,
         donorFacilityId: lot.facilityId,
         medicineId: lot.medicineId,
+        observedTotalUnits: lot.observedTotalUnits,
+        plausibleLowUnits: bounds.low,
+        plausibleHighUnits: bounds.high,
         expectedConfirmationHour,
-        decisionSwingUnits: 0,
-        reason: lateReason,
+        dispatchCutoffHour,
+        decisionSwingUnits,
+        lowAllocatedUnits,
+        highAllocatedUnits,
+        timely: true,
       });
-      continue;
     }
 
-    const bounds = getPlausibleBounds(lot);
-    const otherExcluded = new Set<string>(staleLotSet);
-    otherExcluded.delete(lot.lotId);
+    candidatesToRank.sort((a, b) => {
+      if (a.decisionSwingUnits !== b.decisionSwingUnits) {
+        return b.decisionSwingUnits - a.decisionSwingUnits;
+      }
+      if (a.expectedConfirmationHour !== b.expectedConfirmationHour) {
+        return a.expectedConfirmationHour - b.expectedConfirmationHour;
+      }
+      const facCmp = a.donorFacilityId.localeCompare(b.donorFacilityId);
+      if (facCmp !== 0) {
+        return facCmp;
+      }
+      return a.lotId.localeCompare(b.lotId);
+    });
 
-    const postCheckDispatchHour = Math.max(asOfHour, expectedConfirmationHour);
-    const checkRequests = requests.map((req) => ({
-      ...req,
-      dispatchHour: Math.max(
-        req.dispatchHour !== undefined ? req.dispatchHour : asOfHour,
-        postCheckDispatchHour,
-      ),
-    }));
+    rankedChecks = candidatesToRank
+      .slice(0, MAX_CANDIDATE_CHECKS)
+      .map((item, idx) => ({
+        rank: idx + 1,
+        ...item,
+      }));
 
-    const evalAtCount = (observedUnits: number): number => {
-      const testLots = observedLots.map((item) =>
-        item.lotId === lot.lotId ? { ...item, observedTotalUnits: observedUnits } : item,
-      );
-      const testConfirmed = new Set<string>(initialConfirmedSet);
-      testConfirmed.add(lot.lotId);
-      const sim = allocateTransfers({
+    // Pre-reveal allocation: hold unconfirmed stale lots, reserve confirmed fallback independently
+    preRevealAllocation = allocateTransfersWithContext(
+      {
         asOfHour,
         facilities,
         medicines,
-        observedLots: testLots,
+        observedLots,
         routes,
-        requests: checkRequests,
+        requests,
         reserveRules,
         hourlyDemand,
         defaultProtectionWindowHours,
-        confirmedLotIds: testConfirmed,
-        excludedLotIds: otherExcluded,
-      });
-      return sumLotAllocatedUnits(sim, lot.lotId);
-    };
+        confirmedLotIds: initialConfirmedSet,
+        excludedLotIds: staleLotSet,
+      },
+      baseContext,
+      true,
+    );
 
-    const lowAllocatedUnits = evalAtCount(bounds.low);
-    const highAllocatedUnits = evalAtCount(bounds.high);
-    const decisionSwingUnits = Math.abs(highAllocatedUnits - lowAllocatedUnits);
-
-    if (decisionSwingUnits === 0 && !alwaysConfirm) {
-      const unneededReason = reasonVerificationUnneeded({
-        lotId: lot.lotId,
-        donorFacilityId: lot.facilityId,
-        decisionSwingUnits,
-      });
-      reasons.push(unneededReason);
-      excludedChecks.push({
-        lotId: lot.lotId,
-        donorFacilityId: lot.facilityId,
-        medicineId: lot.medicineId,
-        expectedConfirmationHour,
-        decisionSwingUnits,
-        reason: unneededReason,
-      });
-      continue;
-    }
-
-    candidatesToRank.push({
-      lotId: lot.lotId,
-      donorFacilityId: lot.facilityId,
-      medicineId: lot.medicineId,
-      observedTotalUnits: lot.observedTotalUnits,
-      plausibleLowUnits: bounds.low,
-      plausibleHighUnits: bounds.high,
-      expectedConfirmationHour,
-      dispatchCutoffHour,
-      decisionSwingUnits,
-      lowAllocatedUnits,
-      highAllocatedUnits,
-      timely: true,
-    });
-  }
-
-  candidatesToRank.sort((a, b) => {
-    if (a.decisionSwingUnits !== b.decisionSwingUnits) {
-      return b.decisionSwingUnits - a.decisionSwingUnits;
-    }
-    if (a.expectedConfirmationHour !== b.expectedConfirmationHour) {
-      return a.expectedConfirmationHour - b.expectedConfirmationHour;
-    }
-    const facCmp = a.donorFacilityId.localeCompare(b.donorFacilityId);
-    if (facCmp !== 0) {
-      return facCmp;
-    }
-    return a.lotId.localeCompare(b.lotId);
-  });
-
-  const rankedChecks: RankedVerificationCheck[] = candidatesToRank
-    .slice(0, MAX_CANDIDATE_CHECKS)
-    .map((item, idx) => ({
-      rank: idx + 1,
-      ...item,
-    }));
-
-  // Pre-reveal allocation: hold unconfirmed stale lots, reserve confirmed fallback independently
-  const preRevealAllocation = allocateTransfers({
-    asOfHour,
-    facilities,
-    medicines,
-    observedLots,
-    routes,
-    requests,
-    reserveRules,
-    hourlyDemand,
-    defaultProtectionWindowHours,
-    confirmedLotIds: initialConfirmedSet,
-    excludedLotIds: staleLotSet,
-  });
-
-  if (staleLotSet.size > 0) {
-    for (const proposal of preRevealAllocation.proposals) {
-      reasons.push(
-        reasonConfirmedFallback({
-          donorFacilityId: proposal.fromFacilityId,
-          recipientFacilityId: proposal.toFacilityId,
-          lotId: proposal.lotId,
-          reservedUnits: proposal.quantityUnits,
-        }),
-      );
+    if (staleLotSet.size > 0) {
+      for (const proposal of preRevealAllocation.proposals) {
+        reasons.push(
+          reasonConfirmedFallback({
+            donorFacilityId: proposal.fromFacilityId,
+            recipientFacilityId: proposal.toFacilityId,
+            lotId: proposal.lotId,
+            reservedUnits: proposal.quantityUnits,
+          }),
+        );
+      }
     }
   }
 
   // Post-reveal recomputation if revealed counts are provided
   if (revealedCounts.length === 0) {
-    return {
+    const result: VerificationPlanResult = {
       staleLotIds,
       rankedChecks,
       excludedChecks,
@@ -405,6 +500,8 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
       revealedCountOutcomes: [],
       reasons,
     };
+    verificationContextCache.set(result, baseContext);
+    return result;
   }
 
   const revealedByLotId = new Map<string, RevealedLotCount>();
@@ -431,8 +528,8 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
       reveal.revealedAtHour,
       asOfHour,
       dispatchCutoffHour,
-      routes,
-      requests,
+      baseContext.routesByEndpoints,
+      requestsByMedicine.get(lot.medicineId)!,
     );
 
     if (!timing.timely) {
@@ -469,22 +566,34 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
     };
   });
 
-  const finalAllocation = allocateTransfers({
-    asOfHour,
-    facilities,
-    medicines,
-    observedLots: updatedLots,
-    routes,
-    requests,
-    reserveRules,
-    hourlyDemand,
-    defaultProtectionWindowHours,
-    confirmedLotIds: finalConfirmedSet,
-    excludedLotIds: finalExcludedSet,
-  });
+  const finalAllocation = allocateTransfersWithContext(
+    {
+      asOfHour,
+      facilities,
+      medicines,
+      observedLots: updatedLots,
+      routes,
+      requests,
+      reserveRules,
+      hourlyDemand,
+      defaultProtectionWindowHours,
+      confirmedLotIds: finalConfirmedSet,
+      excludedLotIds: finalExcludedSet,
+    },
+    baseContext,
+    true,
+  );
+
+  const allocatedByLot = new Map<string, number>();
+  for (const proposal of finalAllocation.proposals) {
+    allocatedByLot.set(
+      proposal.lotId,
+      (allocatedByLot.get(proposal.lotId) ?? 0) + proposal.quantityUnits,
+    );
+  }
 
   for (const item of timelyReveals) {
-    const allocatedUnits = sumLotAllocatedUnits(finalAllocation, item.lot.lotId);
+    const allocatedUnits = allocatedByLot.get(item.lot.lotId) ?? 0;
     revealedCountOutcomes.push({
       lotId: item.lot.lotId,
       donorFacilityId: item.lot.facilityId,

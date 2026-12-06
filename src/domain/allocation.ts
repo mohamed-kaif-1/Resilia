@@ -5,7 +5,7 @@ import {
   reasonResidualGap,
   reasonStaleCount,
 } from './reasons';
-import { computeMaxTransferableForLot } from './reserve';
+import { computeMaxTransferableUnits, evaluateDonorReserve } from './reserve';
 import {
   facilityMedicineKey,
   type DecisionReason,
@@ -39,6 +39,10 @@ export interface AllocationInput {
   readonly defaultProtectionWindowHours?: number;
   readonly confirmedLotIds?: ReadonlySet<string>;
   readonly excludedLotIds?: ReadonlySet<string>;
+  readonly unexcludedLotId?: string;
+  readonly extraConfirmedLotId?: string;
+  readonly lotOverride?: { readonly lotIdx: number; readonly lot: ObservedLot };
+  readonly onlyCandidateLotIdx?: number;
 }
 
 export interface TransferProposal {
@@ -92,12 +96,6 @@ export interface AllocationResult {
   readonly totalRemainingUnmetUnits: number;
 }
 
-interface CandidateOption {
-  readonly lot: ObservedLot;
-  readonly route: Route | undefined;
-  readonly confirmed: boolean;
-}
-
 function isLotConfirmedForAllocation(
   lot: ObservedLot,
   asOfHour: number,
@@ -119,9 +117,67 @@ function isLotConfirmedForAllocation(
   return true;
 }
 
-export function allocateTransfers(input: AllocationInput): AllocationResult {
+export interface StaticCandidateOption {
+  readonly lotIdx: number;
+  readonly routeIdx: number;
+  readonly route: Route;
+  readonly arrivalHour: number;
+  readonly pairIdx: number;
+}
+
+export interface DiagCandidateTemplate {
+  readonly lotIdx: number;
+  readonly route: Route | undefined;
+  readonly routeIdx: number;
+  readonly pairIdx: number;
+  readonly pairKey: string;
+}
+
+export interface AllocationContext {
+  readonly facilityById: ReadonlyMap<string, Facility>;
+  readonly medicineById: ReadonlyMap<string, Medicine>;
+  readonly reserveRuleByPair: ReadonlyMap<string, DonorReserveRule>;
+  readonly routesByEndpoints: ReadonlyMap<string, readonly Route[]>;
+  readonly routesByTo: ReadonlyMap<string, readonly Route[]>;
+  readonly routeIndexById: ReadonlyMap<string, number>;
+  readonly routeSortRank: ReadonlyMap<string, number>;
+  readonly lotSortRank: ReadonlyMap<string, number>;
+  readonly routeSortRankArr: Int32Array;
+  readonly lotSortRankArr: Int32Array;
+  readonly pairKeys: readonly string[];
+  readonly demandByPair: ReadonlyMap<string, readonly HourlyDemandEntry[]>;
+  readonly sortedRequests: readonly ShortageRequest[];
+  readonly lotPairIdx: Int32Array;
+  readonly baseObservedLots: readonly ObservedLot[];
+  readonly baseLotsByPairArr: ReadonlyArray<readonly ObservedLot[]>;
+  readonly scratchLotsByPair: Array<readonly ObservedLot[]>;
+  readonly pairReserveRules: ReadonlyArray<DonorReserveRule | undefined>;
+  readonly pairDemands: ReadonlyArray<readonly HourlyDemandEntry[]>;
+  readonly pairDemandByHourCache: Map<number, ReadonlyArray<Int32Array>>;
+  readonly pairCount: number;
+  readonly baseRouteCapArr: Int32Array;
+  readonly baseRemLotArr: Int32Array;
+  readonly scratchRouteCap: Int32Array;
+  readonly scratchLotUnits: Int32Array;
+  readonly scratchPairVer: Int32Array;
+  readonly scratchLotVer: Int32Array;
+  readonly scratchLotMax: Int32Array;
+  readonly cachedMaxAtVer0: Int32Array;
+  cachedMaxAtVer0Window: number;
+  staticCandidatesByRequest?: StaticCandidateOption[][] | undefined;
+  diagCandidatesByRequest?: DiagCandidateTemplate[][] | undefined;
+}
+
+export function prepareAllocationContext(input: {
+  readonly facilities: readonly Facility[];
+  readonly medicines: readonly Medicine[];
+  readonly observedLots: readonly ObservedLot[];
+  readonly routes: readonly Route[];
+  readonly requests: readonly ShortageRequest[];
+  readonly reserveRules?: readonly DonorReserveRule[];
+  readonly hourlyDemand?: readonly HourlyDemandEntry[];
+}): AllocationContext {
   const {
-    asOfHour,
     facilities,
     medicines,
     observedLots,
@@ -129,10 +185,6 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
     requests,
     reserveRules = [],
     hourlyDemand = [],
-    staleThresholdHours,
-    defaultProtectionWindowHours = 0,
-    confirmedLotIds,
-    excludedLotIds,
   } = input;
 
   const facilityById = new Map<string, Facility>();
@@ -151,9 +203,14 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
   }
 
   const routesByEndpoints = new Map<string, Route[]>();
-  const remainingRouteCapacity = new Map<string, number>();
-  for (const route of routes) {
-    remainingRouteCapacity.set(route.routeId, route.capacityUnits);
+  const routesByTo = new Map<string, Route[]>();
+  const routeIndexById = new Map<string, number>();
+  for (const facility of facilities) {
+    routesByTo.set(facility.facilityId, []);
+  }
+  for (let i = 0; i < routes.length; i++) {
+    const route = routes[i]!;
+    routeIndexById.set(route.routeId, i);
     const key = facilityMedicineKey(route.fromFacilityId, route.toFacilityId);
     const list = routesByEndpoints.get(key);
     if (list !== undefined) {
@@ -161,21 +218,41 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
     } else {
       routesByEndpoints.set(key, [route]);
     }
+    routesByTo.get(route.toFacilityId)!.push(route);
   }
 
-  const remainingLotUnits = new Map<string, number>();
-  const lotById = new Map<string, ObservedLot>();
-  for (const lot of observedLots) {
-    lotById.set(lot.lotId, lot);
-    remainingLotUnits.set(lot.lotId, Math.max(0, lot.observedTotalUnits - lot.committedUnits));
+  const sortedRoutes = [...routes].sort((a, b) => a.routeId.localeCompare(b.routeId));
+  const routeSortRank = new Map<string, number>();
+  sortedRoutes.forEach((route, idx) => {
+    routeSortRank.set(route.routeId, idx);
+  });
+  const routeSortRankArr = new Int32Array(routes.length);
+  for (let i = 0; i < routes.length; i++) {
+    routeSortRankArr[i] = routeSortRank.get(routes[i]!.routeId)!;
   }
 
-  const remainingDonorReserveHeadroom = new Map<string, number>();
-  const allocatedFromLotByLotId = new Map<string, number>();
+  const sortedLots = [...observedLots].sort((a, b) => {
+    const facCmp = a.facilityId.localeCompare(b.facilityId);
+    return facCmp !== 0 ? facCmp : a.lotId.localeCompare(b.lotId);
+  });
+  const lotSortRank = new Map<string, number>();
+  sortedLots.forEach((lot, idx) => {
+    lotSortRank.set(lot.lotId, idx);
+  });
+  const lotSortRankArr = new Int32Array(observedLots.length);
+  for (let i = 0; i < observedLots.length; i++) {
+    lotSortRankArr[i] = lotSortRank.get(observedLots[i]!.lotId)!;
+  }
 
-  const remainingNeed = new Map<string, number>();
-  for (const req of requests) {
-    remainingNeed.set(req.requestId, Math.max(0, req.unmetUnits));
+  const demandByPair = new Map<string, HourlyDemandEntry[]>();
+  for (const entry of hourlyDemand) {
+    const pairKey = facilityMedicineKey(entry.facilityId, entry.medicineId);
+    const demandList = demandByPair.get(pairKey);
+    if (demandList !== undefined) {
+      demandList.push(entry);
+    } else {
+      demandByPair.set(pairKey, [entry]);
+    }
   }
 
   // Deterministic request order: needByHour asc, unmetUnits desc, requestId asc
@@ -189,6 +266,288 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
     return a.requestId.localeCompare(b.requestId);
   });
 
+  const pairKeyToIdx = new Map<string, number>();
+  const pairKeys: string[] = [];
+  const pairReserveRules: Array<DonorReserveRule | undefined> = [];
+  const pairDemands: Array<readonly HourlyDemandEntry[]> = [];
+  const baseLotsByPairArr: ObservedLot[][] = [];
+  const lotPairIdx = new Int32Array(observedLots.length);
+  const baseRemLotArr = new Int32Array(observedLots.length);
+  for (let i = 0; i < observedLots.length; i++) {
+    const lot = observedLots[i]!;
+    baseRemLotArr[i] = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
+    const pairKey = facilityMedicineKey(lot.facilityId, lot.medicineId);
+    let pairIdx = pairKeyToIdx.get(pairKey);
+    if (pairIdx === undefined) {
+      pairIdx = pairReserveRules.length;
+      pairKeyToIdx.set(pairKey, pairIdx);
+      pairKeys.push(pairKey);
+      pairReserveRules.push(reserveRuleByPair.get(pairKey));
+      pairDemands.push(demandByPair.get(pairKey) ?? []);
+      baseLotsByPairArr.push([lot]);
+    } else {
+      baseLotsByPairArr[pairIdx]!.push(lot);
+    }
+    lotPairIdx[i] = pairIdx;
+  }
+
+  for (let p = 0; p < baseLotsByPairArr.length; p++) {
+    baseLotsByPairArr[p]!.sort((a, b) => {
+      const expCmp = a.expiryHour - b.expiryHour;
+      return expCmp !== 0 ? expCmp : a.lotId.localeCompare(b.lotId);
+    });
+  }
+
+  const baseRouteCapArr = new Int32Array(routes.length);
+  for (let i = 0; i < routes.length; i++) {
+    baseRouteCapArr[i] = routes[i]!.capacityUnits;
+  }
+
+  return {
+    facilityById,
+    medicineById,
+    reserveRuleByPair,
+    routesByEndpoints,
+    routesByTo,
+    routeIndexById,
+    routeSortRank,
+    lotSortRank,
+    routeSortRankArr,
+    lotSortRankArr,
+    pairKeys,
+    demandByPair,
+    sortedRequests,
+    lotPairIdx,
+    baseObservedLots: observedLots,
+    baseLotsByPairArr,
+    scratchLotsByPair: baseLotsByPairArr.slice(),
+    pairReserveRules,
+    pairDemands,
+    pairDemandByHourCache: new Map(),
+    pairCount: pairReserveRules.length,
+    baseRouteCapArr,
+    baseRemLotArr,
+    scratchRouteCap: new Int32Array(routes.length),
+    scratchLotUnits: new Int32Array(observedLots.length),
+    scratchPairVer: new Int32Array(pairReserveRules.length),
+    scratchLotVer: new Int32Array(observedLots.length),
+    scratchLotMax: new Int32Array(observedLots.length),
+    cachedMaxAtVer0: new Int32Array(observedLots.length).fill(-1),
+    cachedMaxAtVer0Window: -1,
+  };
+}
+
+function compareCandidateOrder(
+  a: { readonly lotIdx: number; readonly routeIdx: number; readonly lot: ObservedLot; readonly route: Route | undefined },
+  b: { readonly lotIdx: number; readonly routeIdx: number; readonly lot: ObservedLot; readonly route: Route | undefined },
+  lotSortRankArr: Int32Array,
+  routeSortRankArr: Int32Array,
+): number {
+  const travelA = a.route !== undefined ? a.route.travelHours : Number.MAX_SAFE_INTEGER;
+  const travelB = b.route !== undefined ? b.route.travelHours : Number.MAX_SAFE_INTEGER;
+  if (travelA !== travelB) {
+    return travelA - travelB;
+  }
+  if (a.lot.expiryHour !== b.lot.expiryHour) {
+    return a.lot.expiryHour - b.lot.expiryHour;
+  }
+  const lotCmp = lotSortRankArr[a.lotIdx]! - lotSortRankArr[b.lotIdx]!;
+  if (lotCmp !== 0) {
+    return lotCmp;
+  }
+  return routeSortRankArr[a.routeIdx]! - routeSortRankArr[b.routeIdx]!;
+}
+
+function getOrBuildStaticCandidates(
+  context: AllocationContext,
+  observedLots: readonly ObservedLot[],
+): StaticCandidateOption[][] {
+  if (context.staticCandidatesByRequest !== undefined) {
+    return context.staticCandidatesByRequest;
+  }
+
+  const lotsByPair = new Map<string, Array<{ readonly lotIdx: number; readonly lot: ObservedLot }>>();
+  for (let i = 0; i < observedLots.length; i++) {
+    const lot = observedLots[i]!;
+    const key = facilityMedicineKey(lot.facilityId, lot.medicineId);
+    const list = lotsByPair.get(key);
+    if (list !== undefined) {
+      list.push({ lotIdx: i, lot });
+    } else {
+      lotsByPair.set(key, [{ lotIdx: i, lot }]);
+    }
+  }
+
+  const result: StaticCandidateOption[][] = new Array(context.sortedRequests.length);
+  for (let reqIdx = 0; reqIdx < context.sortedRequests.length; reqIdx++) {
+    const req = context.sortedRequests[reqIdx]!;
+    const recipientFacility = context.facilityById.get(req.facilityId);
+    const medicine = context.medicineById.get(req.medicineId);
+    if (req.unmetUnits <= 0 || recipientFacility === undefined || medicine === undefined) {
+      result[reqIdx] = [];
+      continue;
+    }
+    const dispatchHour = req.dispatchHour!;
+    const options: Array<StaticCandidateOption & { readonly lot: ObservedLot }> = [];
+    for (const route of context.routesByTo.get(req.facilityId)!) {
+      const pairLots = lotsByPair.get(facilityMedicineKey(route.fromFacilityId, req.medicineId));
+      if (pairLots === undefined) {
+        continue;
+      }
+      const routeIdx = context.routeIndexById.get(route.routeId)!;
+      for (const { lotIdx, lot } of pairLots) {
+        const elig = evaluateTransferEligibility({
+          donorLot: { ...lot, committedUnits: 0, observedTotalUnits: 1 },
+          route,
+          recipientFacility,
+          medicine,
+          dispatchHour,
+          needByHour: req.needByHour,
+          remainingRouteCapacity: 1,
+        });
+        if (elig.eligible) {
+          options.push({
+            lotIdx,
+            routeIdx,
+            lot,
+            route,
+            arrivalHour: elig.arrivalHour!,
+            pairIdx: context.lotPairIdx[lotIdx]!,
+          });
+        }
+      }
+    }
+    options.sort((a, b) =>
+      compareCandidateOrder(a, b, context.lotSortRankArr, context.routeSortRankArr),
+    );
+    result[reqIdx] = options;
+  }
+
+  context.staticCandidatesByRequest = result;
+  return result;
+}
+
+function getOrBuildPairDemandByHour(
+  context: AllocationContext,
+  defaultProtectionWindowHours: number,
+): ReadonlyArray<Int32Array> {
+  const cached = context.pairDemandByHourCache.get(defaultProtectionWindowHours);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const arr: Int32Array[] = new Array(context.pairCount);
+  for (let p = 0; p < context.pairCount; p++) {
+    const rule = context.pairReserveRules[p];
+    const windowHours =
+      rule !== undefined && rule.protectionWindowHours !== undefined
+        ? rule.protectionWindowHours
+        : defaultProtectionWindowHours;
+    const demandArr = new Int32Array(windowHours);
+    const entries = context.pairDemands[p]!;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      if (entry.hour >= 0 && entry.hour < windowHours) {
+        demandArr[entry.hour] = demandArr[entry.hour]! + entry.demandUnits;
+      }
+    }
+    arr[p] = demandArr;
+  }
+  context.pairDemandByHourCache.set(defaultProtectionWindowHours, arr);
+  return arr;
+}
+
+function getOrBuildDiagCandidates(context: AllocationContext): DiagCandidateTemplate[][] {
+  if (context.diagCandidatesByRequest !== undefined) {
+    return context.diagCandidatesByRequest;
+  }
+
+  const lotsByMedicine = new Map<string, Array<{ readonly lotIdx: number; readonly lot: ObservedLot }>>();
+  for (const req of context.sortedRequests) {
+    lotsByMedicine.set(req.medicineId, []);
+  }
+  for (let i = 0; i < context.baseObservedLots.length; i++) {
+    const lot = context.baseObservedLots[i]!;
+    const medList = lotsByMedicine.get(lot.medicineId);
+    if (medList !== undefined) {
+      medList.push({ lotIdx: i, lot });
+    }
+  }
+
+  const result: DiagCandidateTemplate[][] = new Array(context.sortedRequests.length);
+  for (let reqIdx = 0; reqIdx < context.sortedRequests.length; reqIdx++) {
+    const req = context.sortedRequests[reqIdx]!;
+    const recipientFacility = context.facilityById.get(req.facilityId);
+    const medicine = context.medicineById.get(req.medicineId);
+    if (req.unmetUnits <= 0 || recipientFacility === undefined || medicine === undefined) {
+      result[reqIdx] = [];
+      continue;
+    }
+
+    const items: Array<DiagCandidateTemplate & { readonly lot: ObservedLot }> = [];
+    const medLots = lotsByMedicine.get(req.medicineId)!;
+    for (const { lotIdx, lot } of medLots) {
+      if (lot.facilityId === req.facilityId) {
+        continue;
+      }
+      const pairIdx = context.lotPairIdx[lotIdx]!;
+      const pairKey = context.pairKeys[pairIdx]!;
+      const endpointKey = facilityMedicineKey(lot.facilityId, req.facilityId);
+      const matchingRoutes = context.routesByEndpoints.get(endpointKey);
+      if (matchingRoutes === undefined) {
+        items.push({ lotIdx, lot, route: undefined, routeIdx: -1, pairIdx, pairKey });
+      } else {
+        for (const route of matchingRoutes) {
+          items.push({
+            lotIdx,
+            lot,
+            route,
+            routeIdx: context.routeIndexById.get(route.routeId)!,
+            pairIdx,
+            pairKey,
+          });
+        }
+      }
+    }
+    items.sort((a, b) =>
+      compareCandidateOrder(a, b, context.lotSortRankArr, context.routeSortRankArr),
+    );
+    result[reqIdx] = items;
+  }
+
+  context.diagCandidatesByRequest = result;
+  return result;
+}
+
+const EMPTY_READONLY_MAP: ReadonlyMap<string, number> = new Map();
+
+export function allocateTransfersWithContext(
+  input: AllocationInput,
+  context: AllocationContext,
+  collectDiagnostics: boolean,
+): AllocationResult {
+  const {
+    asOfHour,
+    observedLots,
+    routes,
+    requests,
+    staleThresholdHours,
+    defaultProtectionWindowHours = 0,
+    confirmedLotIds,
+    excludedLotIds,
+    unexcludedLotId,
+    extraConfirmedLotId,
+    lotOverride,
+    onlyCandidateLotIdx,
+  } = input;
+
+  const {
+    facilityById,
+    medicineById,
+    sortedRequests,
+  } = context;
+
+  const pairDemandByHour = getOrBuildPairDemandByHour(context, defaultProtectionWindowHours);
+
   const proposals: TransferProposal[] = [];
   const rejectedOptions: RejectedTransferOption[] = [];
   const requestSummaries: RequestAllocationSummary[] = [];
@@ -197,7 +556,243 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
   let totalAllocatedUnits = 0;
   let totalRemainingUnmetUnits = 0;
 
-  for (const req of sortedRequests) {
+  if (!collectDiagnostics) {
+    const staticByReq = getOrBuildStaticCandidates(context, observedLots);
+    const remRouteCapArr = context.scratchRouteCap;
+    remRouteCapArr.set(context.baseRouteCapArr);
+
+    const remLotArr = context.scratchLotUnits;
+    remLotArr.set(context.baseRemLotArr);
+
+    const lotsByPairArr = context.scratchLotsByPair;
+    let overriddenPairIdx = -1;
+    if (lotOverride !== undefined) {
+      const ovIdx = lotOverride.lotIdx;
+      const ovLot = lotOverride.lot;
+      remLotArr[ovIdx] = Math.max(0, ovLot.observedTotalUnits - ovLot.committedUnits);
+      overriddenPairIdx = context.lotPairIdx[ovIdx]!;
+      lotsByPairArr[overriddenPairIdx] = context.baseLotsByPairArr[overriddenPairIdx]!.map((item) =>
+        item.lotId === ovLot.lotId ? ovLot : item,
+      );
+    }
+
+    const scratchPairVer = context.scratchPairVer;
+    const scratchLotVer = context.scratchLotVer;
+    const scratchLotMax = context.scratchLotMax;
+    scratchPairVer.fill(0);
+    scratchLotVer.fill(-1);
+
+    if (context.cachedMaxAtVer0Window !== defaultProtectionWindowHours) {
+      context.cachedMaxAtVer0.fill(-1);
+      context.cachedMaxAtVer0Window = defaultProtectionWindowHours;
+    }
+    const cachedMaxAtVer0 = context.cachedMaxAtVer0;
+
+    const onlyTargetLotIdx = onlyCandidateLotIdx !== undefined ? onlyCandidateLotIdx : -1;
+    const onlyTargetMedId =
+      onlyTargetLotIdx !== -1 ? lotOverride!.lot.medicineId : undefined;
+
+    const allocatedFromLotByLotId = new Map<string, number>();
+
+    for (let reqIdx = 0; reqIdx < sortedRequests.length; reqIdx++) {
+      const req = sortedRequests[reqIdx]!;
+      let remNeed = Math.max(0, req.unmetUnits);
+      const staticOptions = staticByReq[reqIdx]!;
+      if (
+        remNeed === 0 ||
+        staticOptions.length === 0 ||
+        (onlyTargetMedId !== undefined && req.medicineId !== onlyTargetMedId)
+      ) {
+        totalRemainingUnmetUnits += remNeed;
+        continue;
+      }
+
+      const dispatchHour = req.dispatchHour!;
+
+      for (let oIdx = 0; oIdx < staticOptions.length; oIdx++) {
+        if (remNeed === 0) {
+          break;
+        }
+
+        const opt = staticOptions[oIdx]!;
+        if (onlyTargetLotIdx !== -1) {
+          if (opt.lotIdx !== onlyTargetLotIdx) {
+            continue;
+          }
+        }
+        const lot =
+          lotOverride !== undefined && opt.lotIdx === lotOverride.lotIdx
+            ? lotOverride.lot
+            : observedLots[opt.lotIdx]!;
+        if (
+          onlyTargetLotIdx === -1 &&
+          excludedLotIds!.has(lot.lotId) &&
+          lot.lotId !== unexcludedLotId
+        ) {
+          continue;
+        }
+
+        const remLot = remLotArr[opt.lotIdx]!;
+        const remRouteCap = remRouteCapArr[opt.routeIdx]!;
+        const cap = Math.min(remNeed, remLot, remRouteCap);
+        if (cap === 0) {
+          continue;
+        }
+
+        const pairVer = scratchPairVer[opt.pairIdx]!;
+        let maxTransferable: number;
+        if (scratchLotVer[opt.lotIdx] === pairVer) {
+          maxTransferable = scratchLotMax[opt.lotIdx]!;
+        } else if (pairVer === 0 && opt.pairIdx !== overriddenPairIdx) {
+          const cached = cachedMaxAtVer0[opt.lotIdx]!;
+          if (cached !== -1) {
+            maxTransferable = cached;
+          } else {
+            const reserveRule = context.pairReserveRules[opt.pairIdx];
+            maxTransferable = computeMaxTransferableUnits({
+              lotId: lot.lotId,
+              facilityId: lot.facilityId,
+              medicineId: lot.medicineId,
+              donorLots: lotsByPairArr[opt.pairIdx]!,
+              hourlyDemand: context.pairDemands[opt.pairIdx]!,
+              precomputedDemandByHour: pairDemandByHour[opt.pairIdx]!,
+              existingTransfersByLot: allocatedFromLotByLotId,
+              defaultProtectionWindowHours,
+              reserveRule,
+            });
+            cachedMaxAtVer0[opt.lotIdx] = maxTransferable;
+          }
+          scratchLotVer[opt.lotIdx] = 0;
+          scratchLotMax[opt.lotIdx] = maxTransferable;
+        } else {
+          const reserveRule = context.pairReserveRules[opt.pairIdx];
+          maxTransferable = computeMaxTransferableUnits({
+            lotId: lot.lotId,
+            facilityId: lot.facilityId,
+            medicineId: lot.medicineId,
+            donorLots: lotsByPairArr[opt.pairIdx]!,
+            hourlyDemand: context.pairDemands[opt.pairIdx]!,
+            precomputedDemandByHour: pairDemandByHour[opt.pairIdx]!,
+            existingTransfersByLot: allocatedFromLotByLotId,
+            defaultProtectionWindowHours,
+            reserveRule,
+          });
+          scratchLotVer[opt.lotIdx] = pairVer;
+          scratchLotMax[opt.lotIdx] = maxTransferable;
+        }
+
+        const qty = Math.min(cap, maxTransferable);
+        if (qty === 0) {
+          continue;
+        }
+
+        const confirmed =
+          lot.lotId === extraConfirmedLotId ||
+          isLotConfirmedForAllocation(lot, asOfHour, staleThresholdHours, confirmedLotIds);
+        proposalCounter += 1;
+        proposals.push({
+          transferId: `XFER-${String(proposalCounter).padStart(3, '0')}`,
+          requestId: req.requestId,
+          lotId: lot.lotId,
+          fromFacilityId: lot.facilityId,
+          toFacilityId: req.facilityId,
+          medicineId: req.medicineId,
+          routeId: opt.route.routeId,
+          dispatchHour,
+          arrivalHour: opt.arrivalHour,
+          quantityUnits: qty,
+          expiryHour: lot.expiryHour,
+          confirmed,
+        });
+
+        remNeed -= qty;
+        totalAllocatedUnits += qty;
+
+        remLotArr[opt.lotIdx] = remLot - qty;
+        remRouteCapArr[opt.routeIdx] = remRouteCap - qty;
+        scratchPairVer[opt.pairIdx] = pairVer + 1;
+        allocatedFromLotByLotId.set(
+          lot.lotId,
+          (allocatedFromLotByLotId.get(lot.lotId) ?? 0) + qty,
+        );
+      }
+
+      totalRemainingUnmetUnits += remNeed;
+    }
+
+    if (overriddenPairIdx !== -1) {
+      lotsByPairArr[overriddenPairIdx] = context.baseLotsByPairArr[overriddenPairIdx]!;
+    }
+
+    return {
+      proposals,
+      rejectedOptions,
+      requestSummaries,
+      ledgers: {
+        remainingLotUnits: EMPTY_READONLY_MAP,
+        remainingDonorReserveHeadroom: EMPTY_READONLY_MAP,
+        remainingRouteCapacity: EMPTY_READONLY_MAP,
+        remainingNeed: EMPTY_READONLY_MAP,
+      },
+      totalAllocatedUnits,
+      totalRemainingUnmetUnits,
+    };
+  }
+
+  const remRouteCapArr = context.scratchRouteCap;
+  remRouteCapArr.set(context.baseRouteCapArr);
+
+  const remLotArr = context.scratchLotUnits;
+  const lotConfirmedArr = new Uint8Array(observedLots.length);
+  const lotsByPairArr = context.scratchLotsByPair;
+  const modifiedPairs: number[] = [];
+  if (observedLots === context.baseObservedLots) {
+    remLotArr.set(context.baseRemLotArr);
+    for (let i = 0; i < observedLots.length; i++) {
+      lotConfirmedArr[i] = isLotConfirmedForAllocation(
+        observedLots[i]!,
+        asOfHour,
+        staleThresholdHours,
+        confirmedLotIds,
+      )
+        ? 1
+        : 0;
+    }
+  } else {
+    for (let i = 0; i < observedLots.length; i++) {
+      const lot = observedLots[i]!;
+      remLotArr[i] = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
+      lotConfirmedArr[i] = isLotConfirmedForAllocation(
+        lot,
+        asOfHour,
+        staleThresholdHours,
+        confirmedLotIds,
+      )
+        ? 1
+        : 0;
+      if (lot !== context.baseObservedLots[i]) {
+        const pIdx = context.lotPairIdx[i]!;
+        lotsByPairArr[pIdx] = lotsByPairArr[pIdx]!.map((item) =>
+          item.lotId === lot.lotId ? lot : item,
+        );
+        modifiedPairs.push(pIdx);
+      }
+    }
+  }
+
+  const remainingDonorReserveHeadroom = new Map<string, number>();
+  const allocatedFromLotByLotId = new Map<string, number>();
+  const staleReasonByLotIdx = new Array<DecisionReason | undefined>(observedLots.length);
+
+  const remainingNeed = new Map<string, number>();
+  for (const req of requests) {
+    remainingNeed.set(req.requestId, Math.max(0, req.unmetUnits));
+  }
+
+  const diagByReq = getOrBuildDiagCandidates(context);
+
+  for (let reqIdx = 0; reqIdx < sortedRequests.length; reqIdx++) {
+    const req = sortedRequests[reqIdx]!;
     const initialNeed = Math.max(0, req.unmetUnits);
     let remNeed = remainingNeed.get(req.requestId)!;
     const recipientFacility = facilityById.get(req.facilityId);
@@ -218,180 +813,162 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
     }
 
     const dispatchHour = req.dispatchHour !== undefined ? req.dispatchHour : asOfHour;
-    const candidates: CandidateOption[] = [];
-
-    for (const lot of observedLots) {
-      if (lot.facilityId === req.facilityId || lot.medicineId !== req.medicineId) {
-        continue;
-      }
-      const confirmed = isLotConfirmedForAllocation(
-        lot,
-        asOfHour,
-        staleThresholdHours,
-        confirmedLotIds,
-      );
-      const endpointKey = facilityMedicineKey(lot.facilityId, req.facilityId);
-      const matchingRoutes = routesByEndpoints.get(endpointKey);
-      if (matchingRoutes === undefined) {
-        candidates.push({ lot, route: undefined, confirmed });
-      } else {
-        for (const route of matchingRoutes) {
-          candidates.push({ lot, route, confirmed });
-        }
-      }
-    }
-
-    candidates.sort((a, b) => {
-      if (a.confirmed !== b.confirmed) {
-        return a.confirmed ? -1 : 1;
-      }
-      const travelA = a.route !== undefined ? a.route.travelHours : Number.MAX_SAFE_INTEGER;
-      const travelB = b.route !== undefined ? b.route.travelHours : Number.MAX_SAFE_INTEGER;
-      if (travelA !== travelB) {
-        return travelA - travelB;
-      }
-      if (a.lot.expiryHour !== b.lot.expiryHour) {
-        return a.lot.expiryHour - b.lot.expiryHour;
-      }
-      const facCmp = a.lot.facilityId.localeCompare(b.lot.facilityId);
-      if (facCmp !== 0) {
-        return facCmp;
-      }
-      const lotCmp = a.lot.lotId.localeCompare(b.lot.lotId);
-      if (lotCmp !== 0) {
-        return lotCmp;
-      }
-      return a.route!.routeId.localeCompare(b.route!.routeId);
-    });
-
+    const diagTemplates = diagByReq[reqIdx]!;
     let allocatedForRequest = 0;
 
-    for (const candidate of candidates) {
-      if (remNeed === 0) {
-        break;
-      }
+    for (let passConfirmed = 1; passConfirmed >= 0 && remNeed > 0; passConfirmed--) {
+      for (let tIdx = 0; tIdx < diagTemplates.length; tIdx++) {
+        if (remNeed === 0) {
+          break;
+        }
+        const tpl = diagTemplates[tIdx]!;
+        if (lotConfirmedArr[tpl.lotIdx] !== passConfirmed) {
+          continue;
+        }
 
-      const { lot, route, confirmed } = candidate;
-      const routeId = route !== undefined ? route.routeId : null;
+        const lot = observedLots[tpl.lotIdx]!;
+        const route = tpl.route;
+        const confirmed = passConfirmed === 1;
+        const routeId = route !== undefined ? route.routeId : null;
 
-      if (excludedLotIds !== undefined && excludedLotIds.has(lot.lotId)) {
-        rejectedOptions.push({
-          requestId: req.requestId,
-          recipientFacilityId: req.facilityId,
-          donorFacilityId: lot.facilityId,
-          lotId: lot.lotId,
-          medicineId: req.medicineId,
-          routeId,
-          reasons: [
-            reasonStaleCount({
+        if (excludedLotIds !== undefined && excludedLotIds.has(lot.lotId)) {
+          let staleReason = staleReasonByLotIdx[tpl.lotIdx];
+          if (staleReason === undefined) {
+            staleReason = reasonStaleCount({
               lotId: lot.lotId,
               facilityId: lot.facilityId,
               countAgeHours: Math.max(0, asOfHour - lot.countTimestampHour),
-              staleThresholdHours: staleThresholdHours !== undefined ? staleThresholdHours : null,
+              staleThresholdHours:
+                staleThresholdHours !== undefined ? staleThresholdHours : null,
               verificationRequired: lot.verificationRequired === true,
-            }),
-          ],
+            });
+            staleReasonByLotIdx[tpl.lotIdx] = staleReason;
+          }
+          rejectedOptions.push({
+            requestId: req.requestId,
+            recipientFacilityId: req.facilityId,
+            donorFacilityId: lot.facilityId,
+            lotId: lot.lotId,
+            medicineId: req.medicineId,
+            routeId,
+            reasons: [staleReason],
+          });
+          continue;
+        }
+
+        const remLot = remLotArr[tpl.lotIdx]!;
+        const remRouteCap = tpl.routeIdx !== -1 ? remRouteCapArr[tpl.routeIdx]! : 0;
+
+        const lotSnapshot: ObservedLot =
+          remLot + lot.committedUnits === lot.observedTotalUnits
+            ? lot
+            : {
+                ...lot,
+                observedTotalUnits: remLot + lot.committedUnits,
+              };
+
+        const eligibility = evaluateTransferEligibility({
+          donorLot: lotSnapshot,
+          route,
+          recipientFacility,
+          medicine,
+          dispatchHour,
+          needByHour: req.needByHour,
+          remainingRouteCapacity: remRouteCap,
         });
-        continue;
-      }
 
-      const remLot = remainingLotUnits.get(lot.lotId)!;
-      const remRouteCap = route !== undefined ? remainingRouteCapacity.get(route.routeId)! : 0;
+        if (!eligibility.eligible) {
+          rejectedOptions.push({
+            requestId: req.requestId,
+            recipientFacilityId: req.facilityId,
+            donorFacilityId: lot.facilityId,
+            lotId: lot.lotId,
+            medicineId: req.medicineId,
+            routeId,
+            reasons: eligibility.rejectedReasons,
+          });
+          continue;
+        }
 
-      const lotSnapshot: ObservedLot = {
-        ...lot,
-        observedTotalUnits: remLot + lot.committedUnits,
-      };
+        const donorPairKey = tpl.pairKey;
+        const pairLots = lotsByPairArr[tpl.pairIdx]!;
+        const pairDemand = context.pairDemands[tpl.pairIdx]!;
+        const reserveRule = context.pairReserveRules[tpl.pairIdx];
 
-      const eligibility = evaluateTransferEligibility({
-        donorLot: lotSnapshot,
-        route,
-        recipientFacility,
-        medicine,
-        dispatchHour,
-        needByHour: req.needByHour,
-        remainingRouteCapacity: remRouteCap,
-      });
-
-      if (!eligibility.eligible) {
-        rejectedOptions.push({
-          requestId: req.requestId,
-          recipientFacilityId: req.facilityId,
-          donorFacilityId: lot.facilityId,
+        const maxTransferable = computeMaxTransferableUnits({
           lotId: lot.lotId,
-          medicineId: req.medicineId,
-          routeId,
-          reasons: eligibility.rejectedReasons,
+          facilityId: lot.facilityId,
+          medicineId: lot.medicineId,
+          donorLots: pairLots,
+          hourlyDemand: pairDemand,
+          precomputedDemandByHour: pairDemandByHour[tpl.pairIdx]!,
+          existingTransfersByLot: allocatedFromLotByLotId,
+          defaultProtectionWindowHours,
+          ...(reserveRule !== undefined ? { reserveRule } : {}),
         });
-        continue;
-      }
 
-      const donorPairKey = facilityMedicineKey(lot.facilityId, lot.medicineId);
-      const reserveRule = reserveRuleByPair.get(donorPairKey);
-      const reserveResult = computeMaxTransferableForLot({
-        lotId: lot.lotId,
-        facilityId: lot.facilityId,
-        medicineId: lot.medicineId,
-        donorLots: observedLots,
-        hourlyDemand,
-        existingTransfersByLot: allocatedFromLotByLotId,
-        defaultProtectionWindowHours,
-        ...(reserveRule !== undefined ? { reserveRule } : {}),
-      });
+        if (maxTransferable === 0) {
+          remainingDonorReserveHeadroom.set(donorPairKey, 0);
+          const evalRes = evaluateDonorReserve({
+            facilityId: lot.facilityId,
+            medicineId: lot.medicineId,
+            donorLots: pairLots,
+            hourlyDemand: pairDemand,
+            proposedTransfersByLot: allocatedFromLotByLotId,
+            defaultProtectionWindowHours,
+            reserveRule,
+          });
+          rejectedOptions.push({
+            requestId: req.requestId,
+            recipientFacilityId: req.facilityId,
+            donorFacilityId: lot.facilityId,
+            lotId: lot.lotId,
+            medicineId: req.medicineId,
+            routeId: route!.routeId,
+            reasons: [
+              reasonDonorReserve({
+                facilityId: lot.facilityId,
+                medicineId: lot.medicineId,
+                lotId: lot.lotId,
+                maxTransferableUnits: 0,
+                retainedFloorUnits: evalRes.retainedFloorUnits,
+                unmetDonorDemandUnits: evalRes.unmetDonorDemandUnits,
+              }),
+            ],
+          });
+          continue;
+        }
 
-      const maxTransferable = reserveResult.maxTransferableUnits;
-      if (maxTransferable === 0) {
-        remainingDonorReserveHeadroom.set(donorPairKey, 0);
-        rejectedOptions.push({
+        const qty = Math.min(remNeed, maxTransferable, remLot, remRouteCap);
+        proposalCounter += 1;
+        proposals.push({
+          transferId: `XFER-${String(proposalCounter).padStart(3, '0')}`,
           requestId: req.requestId,
-          recipientFacilityId: req.facilityId,
-          donorFacilityId: lot.facilityId,
           lotId: lot.lotId,
+          fromFacilityId: lot.facilityId,
+          toFacilityId: req.facilityId,
           medicineId: req.medicineId,
           routeId: route!.routeId,
-          reasons: [
-            reasonDonorReserve({
-              facilityId: lot.facilityId,
-              medicineId: lot.medicineId,
-              lotId: lot.lotId,
-              maxTransferableUnits: 0,
-              retainedFloorUnits: reserveResult.evaluation.retainedFloorUnits,
-              unmetDonorDemandUnits: reserveResult.evaluation.unmetDonorDemandUnits,
-            }),
-          ],
+          dispatchHour,
+          arrivalHour: eligibility.arrivalHour!,
+          quantityUnits: qty,
+          expiryHour: lot.expiryHour,
+          confirmed,
         });
-        continue;
+
+        remNeed -= qty;
+        allocatedForRequest += qty;
+        totalAllocatedUnits += qty;
+
+        remainingNeed.set(req.requestId, remNeed);
+        remLotArr[tpl.lotIdx] = remLot - qty;
+        remRouteCapArr[tpl.routeIdx] = remRouteCap - qty;
+        allocatedFromLotByLotId.set(
+          lot.lotId,
+          (allocatedFromLotByLotId.get(lot.lotId) ?? 0) + qty,
+        );
+        remainingDonorReserveHeadroom.set(donorPairKey, Math.max(0, maxTransferable - qty));
       }
-
-      const qty = Math.min(remNeed, maxTransferable, remLot, remRouteCap);
-      proposalCounter += 1;
-      proposals.push({
-        transferId: `XFER-${String(proposalCounter).padStart(3, '0')}`,
-        requestId: req.requestId,
-        lotId: lot.lotId,
-        fromFacilityId: lot.facilityId,
-        toFacilityId: req.facilityId,
-        medicineId: req.medicineId,
-        routeId: route!.routeId,
-        dispatchHour,
-        arrivalHour: eligibility.arrivalHour!,
-        quantityUnits: qty,
-        expiryHour: lot.expiryHour,
-        confirmed,
-      });
-
-      remNeed -= qty;
-      allocatedForRequest += qty;
-      totalAllocatedUnits += qty;
-
-      remainingNeed.set(req.requestId, remNeed);
-      remainingLotUnits.set(lot.lotId, remLot - qty);
-      remainingRouteCapacity.set(route!.routeId, remRouteCap - qty);
-      allocatedFromLotByLotId.set(
-        lot.lotId,
-        (allocatedFromLotByLotId.get(lot.lotId) ?? 0) + qty,
-      );
-      remainingDonorReserveHeadroom.set(donorPairKey, Math.max(0, maxTransferable - qty));
     }
 
     const requestReasons: DecisionReason[] = [];
@@ -415,7 +992,6 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
       );
     }
 
-    totalRemainingUnmetUnits += remNeed;
     requestSummaries.push({
       requestId: req.requestId,
       facilityId: req.facilityId,
@@ -425,6 +1001,22 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
       remainingUnmetUnits: remNeed,
       reasons: requestReasons,
     });
+
+    totalRemainingUnmetUnits += remNeed;
+  }
+
+  for (let i = 0; i < modifiedPairs.length; i++) {
+    const pIdx = modifiedPairs[i]!;
+    lotsByPairArr[pIdx] = context.baseLotsByPairArr[pIdx]!;
+  }
+
+  const remainingRouteCapacity = new Map<string, number>();
+  for (let i = 0; i < routes.length; i++) {
+    remainingRouteCapacity.set(routes[i]!.routeId, remRouteCapArr[i]!);
+  }
+  const remainingLotUnits = new Map<string, number>();
+  for (let i = 0; i < observedLots.length; i++) {
+    remainingLotUnits.set(observedLots[i]!.lotId, remLotArr[i]!);
   }
 
   return {
@@ -440,4 +1032,8 @@ export function allocateTransfers(input: AllocationInput): AllocationResult {
     totalAllocatedUnits,
     totalRemainingUnmetUnits,
   };
+}
+
+export function allocateTransfers(input: AllocationInput): AllocationResult {
+  return allocateTransfersWithContext(input, prepareAllocationContext(input), true);
 }

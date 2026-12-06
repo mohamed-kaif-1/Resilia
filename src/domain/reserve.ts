@@ -7,7 +7,7 @@ export interface DonorReserveEvaluationInput {
   readonly facilityId: string;
   readonly medicineId: string;
   readonly donorLots: readonly ObservedLot[];
-  readonly reserveRule?: DonorReserveRule;
+  readonly reserveRule?: DonorReserveRule | undefined;
   readonly hourlyDemand?: readonly HourlyDemandEntry[];
   readonly proposedTransfersByLot?: ReadonlyMap<string, number>;
   readonly defaultProtectionWindowHours?: number;
@@ -28,10 +28,11 @@ export interface MaxTransferableLotInput {
   readonly facilityId: string;
   readonly medicineId: string;
   readonly donorLots: readonly ObservedLot[];
-  readonly reserveRule?: DonorReserveRule;
+  readonly reserveRule?: DonorReserveRule | undefined;
   readonly hourlyDemand?: readonly HourlyDemandEntry[];
   readonly existingTransfersByLot?: ReadonlyMap<string, number>;
   readonly defaultProtectionWindowHours?: number;
+  readonly precomputedDemandByHour?: Int32Array;
 }
 
 export interface MaxTransferableResult {
@@ -186,6 +187,194 @@ export function evaluateDonorReserve(input: DonorReserveEvaluationInput): DonorR
   };
 }
 
+const sharedScratchUnits: number[] = [];
+const sharedBaseExpiries: number[] = [];
+const sharedBaseUnits: number[] = [];
+const sharedBaseLotIds: string[] = [];
+
+function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
+  const {
+    lotId,
+    facilityId,
+    medicineId,
+    donorLots,
+    reserveRule,
+    hourlyDemand = [],
+    existingTransfersByLot,
+    defaultProtectionWindowHours = 0,
+  } = input;
+
+  const baseExpiries = sharedBaseExpiries;
+  const baseUnits = sharedBaseUnits;
+  const baseLotIds = sharedBaseLotIds;
+  baseExpiries.length = 0;
+  baseUnits.length = 0;
+  baseLotIds.length = 0;
+  let targetLot: ObservedLot | undefined;
+  let hasLotFloor = false;
+  let totalLotFloor = 0;
+
+  for (const lot of donorLots) {
+    if (lot.facilityId === facilityId && lot.medicineId === medicineId) {
+      if (lot.lotId === lotId) {
+        targetLot = lot;
+      }
+      if (lot.minimumRetainedUnits !== undefined) {
+        hasLotFloor = true;
+        totalLotFloor += lot.minimumRetainedUnits;
+      }
+      const uncommitted = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
+      const taken = existingTransfersByLot !== undefined ? (existingTransfersByLot.get(lot.lotId) ?? 0) : 0;
+      baseLotIds.push(lot.lotId);
+      baseExpiries.push(lot.expiryHour);
+      baseUnits.push(Math.max(0, uncommitted - taken));
+    }
+  }
+  const baseTaken =
+    existingTransfersByLot !== undefined ? (existingTransfersByLot.get(lotId) ?? 0) : 0;
+  if (targetLot === undefined || targetLot.expiryHour <= 0) {
+    return 0;
+  }
+
+  const lotUncommitted = Math.max(0, targetLot.observedTotalUnits - targetLot.committedUnits);
+  const lotRemaining = Math.max(0, lotUncommitted - baseTaken);
+  if (lotRemaining === 0) {
+    return 0;
+  }
+
+  const protectionWindowHours =
+    reserveRule !== undefined && reserveRule.protectionWindowHours !== undefined
+      ? reserveRule.protectionWindowHours
+      : defaultProtectionWindowHours;
+  const explicitFloor =
+    reserveRule !== undefined && reserveRule.minimumRetainedUnits !== undefined
+      ? reserveRule.minimumRetainedUnits
+      : hasLotFloor
+        ? totalLotFloor
+        : undefined;
+
+  if (explicitFloor !== undefined) {
+    const checkEndHour = Math.max(1, protectionWindowHours);
+    const endHour = checkEndHour - 1;
+    const targetEndHour = Math.min(checkEndHour, targetLot.expiryHour) - 1;
+    let survivingAtEnd = 0;
+    let survivingAtTarget = 0;
+    for (let i = 0; i < baseUnits.length; i++) {
+      const exp = baseExpiries[i]!;
+      const units = baseUnits[i]!;
+      if (exp > endHour) {
+        survivingAtEnd += units;
+      }
+      if (exp > targetEndHour) {
+        survivingAtTarget += units;
+      }
+    }
+    if (survivingAtEnd < explicitFloor) {
+      return 0;
+    }
+    return Math.min(lotRemaining, survivingAtTarget - explicitFloor);
+  }
+
+  const bufferUnits =
+    reserveRule !== undefined && reserveRule.bufferUnits !== undefined ? reserveRule.bufferUnits : 0;
+  let demandByHour: Int32Array;
+  if (input.precomputedDemandByHour !== undefined) {
+    demandByHour = input.precomputedDemandByHour;
+  } else {
+    demandByHour = new Int32Array(protectionWindowHours);
+    for (const entry of hourlyDemand) {
+      if (
+        entry.facilityId === facilityId &&
+        entry.medicineId === medicineId &&
+        entry.hour >= 0 &&
+        entry.hour < protectionWindowHours
+      ) {
+        demandByHour[entry.hour] = demandByHour[entry.hour]! + entry.demandUnits;
+      }
+    }
+  }
+
+  // Sort baseLotIds/baseExpiries/baseUnits in place by (expiryHour asc, lotId asc) via insertion sort
+  const lotCount = baseLotIds.length;
+  for (let i = 1; i < lotCount; i++) {
+    const curId = baseLotIds[i]!;
+    const curExp = baseExpiries[i]!;
+    const curUnits = baseUnits[i]!;
+    let j = i - 1;
+    while (
+      j >= 0 &&
+      (baseExpiries[j]! > curExp ||
+        (baseExpiries[j]! === curExp && baseLotIds[j]!.localeCompare(curId) > 0))
+    ) {
+      baseLotIds[j + 1] = baseLotIds[j]!;
+      baseExpiries[j + 1] = baseExpiries[j]!;
+      baseUnits[j + 1] = baseUnits[j]!;
+      j -= 1;
+    }
+    baseLotIds[j + 1] = curId;
+    baseExpiries[j + 1] = curExp;
+    baseUnits[j + 1] = curUnits;
+  }
+  const targetFefoPos = baseLotIds.indexOf(lotId);
+  const scratchUnits = sharedScratchUnits;
+
+  const isAdditionalFeasible = (additionalUnits: number): boolean => {
+    for (let i = 0; i < lotCount; i++) {
+      scratchUnits[i] = i === targetFefoPos ? Math.max(0, baseUnits[i]! - additionalUnits) : baseUnits[i]!;
+    }
+    for (let h = 0; h < protectionWindowHours; h++) {
+      let remainingDemand = demandByHour[h]!;
+      for (let i = 0; i < lotCount; i++) {
+        if (remainingDemand === 0) {
+          break;
+        }
+        const avail = scratchUnits[i]!;
+        if (baseExpiries[i]! <= h || avail === 0) {
+          continue;
+        }
+        const take = Math.min(remainingDemand, avail);
+        scratchUnits[i] = avail - take;
+        remainingDemand -= take;
+      }
+      if (remainingDemand > 0) {
+        return false;
+      }
+    }
+    let survivingEndUnits = 0;
+    for (let i = 0; i < lotCount; i++) {
+      if (baseExpiries[i]! > protectionWindowHours) {
+        survivingEndUnits += scratchUnits[i]!;
+      }
+    }
+    return survivingEndUnits >= bufferUnits;
+  };
+
+  if (!isAdditionalFeasible(0)) {
+    return 0;
+  }
+
+  if (isAdditionalFeasible(lotRemaining)) {
+    return lotRemaining;
+  }
+
+  let lo = 0;
+  let hi = lotRemaining;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (isAdditionalFeasible(mid)) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  return lo;
+}
+
+export function computeMaxTransferableUnits(input: MaxTransferableLotInput): number {
+  return computeMaxTransferableCore(input);
+}
+
 export function computeMaxTransferableForLot(input: MaxTransferableLotInput): MaxTransferableResult {
   const {
     lotId,
@@ -198,67 +387,22 @@ export function computeMaxTransferableForLot(input: MaxTransferableLotInput): Ma
     defaultProtectionWindowHours = 0,
   } = input;
 
-  const targetLot = donorLots.find(
-    (lot) => lot.lotId === lotId && lot.facilityId === facilityId && lot.medicineId === medicineId,
-  );
-  const baseTaken =
-    existingTransfersByLot !== undefined ? (existingTransfersByLot.get(lotId) ?? 0) : 0;
+  const maxTransferableUnits = computeMaxTransferableCore(input);
+  const map = new Map<string, number>(existingTransfersByLot);
+  map.set(lotId, (map.get(lotId) ?? 0) + maxTransferableUnits);
 
-  const evaluateWithAdditional = (additionalUnits: number): DonorReserveEvaluation => {
-    const map = new Map<string, number>(existingTransfersByLot);
-    map.set(lotId, baseTaken + additionalUnits);
-    return evaluateDonorReserve({
-      facilityId,
-      medicineId,
-      donorLots,
-      hourlyDemand,
-      proposedTransfersByLot: map,
-      defaultProtectionWindowHours,
-      ...(reserveRule !== undefined ? { reserveRule } : {}),
-    });
-  };
-
-  const baselineEval = evaluateWithAdditional(0);
-  if (targetLot === undefined || targetLot.expiryHour <= 0) {
-    return {
-      maxTransferableUnits: 0,
-      evaluation: baselineEval,
-    };
-  }
-
-  const lotUncommitted = Math.max(0, targetLot.observedTotalUnits - targetLot.committedUnits);
-  const lotRemaining = Math.max(0, lotUncommitted - baseTaken);
-  if (lotRemaining === 0 || !baselineEval.feasible) {
-    return {
-      maxTransferableUnits: 0,
-      evaluation: baselineEval,
-    };
-  }
-
-  const fullEval = evaluateWithAdditional(lotRemaining);
-  if (fullEval.feasible) {
-    return {
-      maxTransferableUnits: lotRemaining,
-      evaluation: fullEval,
-    };
-  }
-
-  let lo = 0;
-  let hi = lotRemaining;
-  let bestEval = baselineEval;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const midEval = evaluateWithAdditional(mid);
-    if (midEval.feasible) {
-      lo = mid;
-      bestEval = midEval;
-    } else {
-      hi = mid - 1;
-    }
-  }
+  const evaluation = evaluateDonorReserve({
+    facilityId,
+    medicineId,
+    donorLots,
+    hourlyDemand,
+    proposedTransfersByLot: map,
+    defaultProtectionWindowHours,
+    ...(reserveRule !== undefined ? { reserveRule } : {}),
+  });
 
   return {
-    maxTransferableUnits: lo,
-    evaluation: bestEval,
+    maxTransferableUnits,
+    evaluation,
   };
 }

@@ -16,14 +16,15 @@ import {
 } from './policies';
 import { planProcurement, type ProcurementPlanResult } from './procurement';
 import { projectBaselineScenario, type BaselineProjectionResult } from './projection';
-import type {
-  DecisionReason,
-  HourlyDemandEntry,
-  ObservedLot,
-  ScenarioInput,
-  ScenarioProvenance,
-  ValidationResult,
-  WorldLotTruth,
+import {
+  facilityMedicineKey,
+  type DecisionReason,
+  type HourlyDemandEntry,
+  type ObservedLot,
+  type ScenarioInput,
+  type ScenarioProvenance,
+  type ValidationResult,
+  type WorldLotTruth,
 } from './types';
 import { assertValidScenarioInput, validateScenarioInput } from './validation';
 import {
@@ -252,6 +253,7 @@ export function evaluateDashboardScenario(
       defaultProtectionWindowHours,
       ...(expectedConfirmationHours !== undefined ? { expectedConfirmationHours } : {}),
       revealedCounts,
+      precomputedPrePlan: preVerification,
     });
     activeAllocation = verification.finalAllocation;
 
@@ -301,16 +303,28 @@ export function evaluateDashboardScenario(
   });
 
   const procurementPlans: ProcurementPlanResult[] = [];
+  const timelinesByPair = new Map<string, number[]>();
+  for (const pair of baseline.byFacilityMedicine) {
+    if (pair.firstShortageHour !== null) {
+      timelinesByPair.set(
+        facilityMedicineKey(pair.facilityId, pair.medicineId),
+        new Array<number>(scenario.horizonHours).fill(0),
+      );
+    }
+  }
+  if (timelinesByPair.size > 0) {
+    for (const pt of simulation.byFacilityMedicineHour) {
+      const timeline = timelinesByPair.get(facilityMedicineKey(pt.facilityId, pt.medicineId));
+      if (timeline !== undefined) {
+        timeline[pt.hour] = pt.unmetUnits;
+      }
+    }
+  }
   for (const pair of baseline.byFacilityMedicine) {
     if (pair.firstShortageHour === null) {
       continue;
     }
-    const timeline = new Array<number>(scenario.horizonHours).fill(0);
-    for (const pt of simulation.byFacilityMedicineHour) {
-      if (pt.facilityId === pair.facilityId && pt.medicineId === pair.medicineId) {
-        timeline[pt.hour] = pt.unmetUnits;
-      }
-    }
+    const timeline = timelinesByPair.get(facilityMedicineKey(pair.facilityId, pair.medicineId))!;
     procurementPlans.push(
       planProcurement({
         facilityId: pair.facilityId,

@@ -429,8 +429,9 @@ describe('Verify Before Transfer planning & ranking', () => {
       observedLots: lots,
       routes,
       requests: [
-        // Matching request + a zero-need/recipient-own request + earlier-deadline request to exercise filters & maxNeedByHour
+        // Matching request + a zero-need/recipient-own request + earlier-deadline request + unknown-med request
         { requestId: 'REQ-ZERO', facilityId: 'A', medicineId: 'X', needByHour: 30, unmetUnits: 0 },
+        { requestId: 'REQ-UNKNOWN-MED', facilityId: 'A', medicineId: 'UNREQUESTED', needByHour: 30, unmetUnits: 5 },
         { requestId: 'REQ-A', facilityId: 'A', medicineId: 'X', needByHour: 40, unmetUnits: 60 },
         { requestId: 'REQ-A2', facilityId: 'A', medicineId: 'X', needByHour: 20, unmetUnits: 5 },
       ],
