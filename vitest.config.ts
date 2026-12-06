@@ -25,6 +25,10 @@ export default defineConfig({
           lines: 100,
           branches: 100,
         },
+        'src/domain/procurement.ts': {
+          lines: 100,
+          branches: 100,
+        },
       },
     },
   },
