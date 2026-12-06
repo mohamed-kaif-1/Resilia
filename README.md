@@ -42,7 +42,7 @@ npm run preview
 
 The dashboard opens directly onto the seeded **Golden Verify-Before-Transfer** fixture:
 - **Recipient Clinic A:** Needs **30 units** to bridge unmet demand starting at **hour 36** (`dispatchCutoffHour = 12`).
-- **Hub B (Stale Donor):** Ledger shows 80 units with `verificationRequired: true` (`plausibleLow = 45`, `plausibleHigh = 95`) and a **45-unit** donor reserve floor.
+- **Hub B (Stale Donor):** Ledger shows 90 units with `verificationRequired: true` (`plausibleLow = 45`, `plausibleHigh = 95`) and a **45-unit** donor reserve floor.
 - **Depot C (Confirmed Alternate):** Holds **12 confirmed units** ready to dispatch immediately.
 
 ### Three Golden Branches (Before Expedited Procurement)

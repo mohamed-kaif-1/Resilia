@@ -181,11 +181,21 @@ export function verifySimulationConservation(result: InventorySimulationResult):
 }
 
 export function simulateObservedLedger(input: ObservedLedgerInput): InventorySimulationResult {
-  return runLedgerSimulation('observed', input, undefined);
+  return runLedgerSimulation('observed', input, undefined, undefined).result;
 }
 
 export function simulatePhysicalLedger(input: PhysicalLedgerInput): InventorySimulationResult {
-  return runLedgerSimulation('physical', input, input.worldTruth);
+  return runLedgerSimulation('physical', input, input.worldTruth, undefined).result;
+}
+
+export function simulatePhysicalLedgerCompact(
+  input: PhysicalLedgerInput,
+  shortagePairKeys: ReadonlySet<string>,
+): {
+  readonly result: InventorySimulationResult;
+  readonly timelines: ReadonlyMap<string, readonly number[]>;
+} {
+  return runLedgerSimulation('physical', input, input.worldTruth, shortagePairKeys);
 }
 
 const demandCacheByArray = new WeakMap<
@@ -204,7 +214,12 @@ function runLedgerSimulation(
   mode: 'observed' | 'physical',
   input: ObservedLedgerInput,
   worldTruth: readonly WorldLotTruth[] | undefined,
-): InventorySimulationResult {
+  compactShortageKeys: ReadonlySet<string> | undefined,
+): {
+  readonly result: InventorySimulationResult;
+  readonly timelines: ReadonlyMap<string, readonly number[]>;
+} {
+  const emitHourlyPoints = compactShortageKeys === undefined;
   const truthByLot = new Map<string, number>();
   if (worldTruth !== undefined) {
     for (const truth of worldTruth) {
@@ -417,9 +432,20 @@ function runLedgerSimulation(
   });
 
   const hourlySnapshots: HourlyInventorySnapshot[] = new Array<HourlyInventorySnapshot>(input.horizonHours);
-  const byFacilityMedicineHour: FacilityMedicineHourlyPoint[] = new Array<FacilityMedicineHourlyPoint>(
-    input.horizonHours * pairs.length,
-  );
+  const byFacilityMedicineHour: FacilityMedicineHourlyPoint[] = emitHourlyPoints
+    ? new Array<FacilityMedicineHourlyPoint>(input.horizonHours * pairs.length)
+    : [];
+  const compactTimelines = new Map<string, number[]>();
+  const pairTimelines: Array<number[] | undefined> = emitHourlyPoints
+    ? []
+    : pairs.map((pair) => {
+        if (compactShortageKeys.has(pair.key)) {
+          const arr = new Array<number>(input.horizonHours).fill(0);
+          compactTimelines.set(pair.key, arr);
+          return arr;
+        }
+        return undefined;
+      });
   let outPointIdx = 0;
 
   let cumulativeConsumedUnits = 0;
@@ -627,25 +653,32 @@ function runLedgerSimulation(
       servedThisHour += served;
       unmetThisHour += unmet;
 
-      const expiredWasteUnits = pair.expiredWasteThisHour;
-      const expiredInTransitWasteUnits = pair.expiredInTransitWasteThisHour;
-      pair.expiredWasteThisHour = 0;
-      pair.expiredInTransitWasteThisHour = 0;
+      if (emitHourlyPoints) {
+        const expiredWasteUnits = pair.expiredWasteThisHour;
+        const expiredInTransitWasteUnits = pair.expiredInTransitWasteThisHour;
+        pair.expiredWasteThisHour = 0;
+        pair.expiredInTransitWasteThisHour = 0;
 
-      byFacilityMedicineHour[outPointIdx++] = {
-        facilityId: pair.facilityId,
-        medicineId: pair.medicineId,
-        hour: h,
-        demandUnits: demand,
-        servedUnits: served,
-        unmetUnits: unmet,
-        partialFulfillment: served > 0 && served < demand,
-        expiredWasteUnits,
-        expiredInTransitWasteUnits,
-        endingTotalUnits: pair.totalUnits,
-        endingCommittedUnits: pair.committedUnits,
-        endingAvailableUnits: pair.availableUnits,
-      };
+        byFacilityMedicineHour[outPointIdx++] = {
+          facilityId: pair.facilityId,
+          medicineId: pair.medicineId,
+          hour: h,
+          demandUnits: demand,
+          servedUnits: served,
+          unmetUnits: unmet,
+          partialFulfillment: served > 0 && served < demand,
+          expiredWasteUnits,
+          expiredInTransitWasteUnits,
+          endingTotalUnits: pair.totalUnits,
+          endingCommittedUnits: pair.committedUnits,
+          endingAvailableUnits: pair.availableUnits,
+        };
+      } else if (unmet > 0) {
+        const tl = pairTimelines[pIdx];
+        if (tl !== undefined) {
+          tl[h] = unmet;
+        }
+      }
     }
 
     totalDemandUnits += demandThisHour;
@@ -705,23 +738,26 @@ function runLedgerSimulation(
     }));
 
   return {
-    mode,
-    horizonHours: input.horizonHours,
-    initialTotalUnits,
-    totalArrivedExternalReceipts: cumulativeArrivedExternalReceipts,
-    totalConsumedUnits: cumulativeConsumedUnits,
-    totalDemandUnits,
-    totalUnmetUnits,
-    totalFacilityExpiredWasteUnits: cumulativeFacilityExpiredWasteUnits,
-    totalExpiredInTransitWasteUnits: cumulativeExpiredInTransitWasteUnits,
-    totalExpiredWasteUnits:
-      cumulativeFacilityExpiredWasteUnits + cumulativeExpiredInTransitWasteUnits,
-    endingFacilityUnits: lastSnapshot?.endFacilityUnits ?? initialTotalUnits,
-    endingInTransitUnits: lastSnapshot?.endInTransitUnits ?? 0,
-    totalUnbackedCommitmentShortfallUnits,
-    allHoursConserved,
-    hourlySnapshots,
-    byFacilityMedicineHour,
-    lotSummaries,
+    result: {
+      mode,
+      horizonHours: input.horizonHours,
+      initialTotalUnits,
+      totalArrivedExternalReceipts: cumulativeArrivedExternalReceipts,
+      totalConsumedUnits: cumulativeConsumedUnits,
+      totalDemandUnits,
+      totalUnmetUnits,
+      totalFacilityExpiredWasteUnits: cumulativeFacilityExpiredWasteUnits,
+      totalExpiredInTransitWasteUnits: cumulativeExpiredInTransitWasteUnits,
+      totalExpiredWasteUnits:
+        cumulativeFacilityExpiredWasteUnits + cumulativeExpiredInTransitWasteUnits,
+      endingFacilityUnits: lastSnapshot?.endFacilityUnits ?? initialTotalUnits,
+      endingInTransitUnits: lastSnapshot?.endInTransitUnits ?? 0,
+      totalUnbackedCommitmentShortfallUnits,
+      allHoursConserved,
+      hourlySnapshots,
+      byFacilityMedicineHour,
+      lotSummaries,
+    },
+    timelines: compactTimelines,
   };
 }

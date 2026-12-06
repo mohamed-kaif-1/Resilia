@@ -444,6 +444,19 @@ describe('Verify Before Transfer planning & ranking', () => {
       'LOT-C2', // swing 30, hour 4, C, LOT-C2
       'LOT-B-SLOW', // swing 30, hour 8
     ]);
+
+    const alwaysMultiRoute = planWithVerification({
+      asOfHour: 0,
+      dispatchCutoffHour: 12,
+      defaultConfirmationHour: 4,
+      alwaysConfirm: true,
+      facilities,
+      medicines: goldenMedicines,
+      observedLots: [{ ...lots[0]!, observedTotalUnits: 120, plausibleLowUnits: 120, plausibleHighUnits: 120 }],
+      routes,
+      requests: [{ requestId: 'REQ-A', facilityId: 'A', medicineId: 'X', needByHour: 40, unmetUnits: 150 }],
+    });
+    expect(alwaysMultiRoute.rankedChecks[0]?.lowAllocatedUnits).toBe(120);
   });
 
   it('rejects checks exceeding dispatchCutoffHour even when no routes exist', () => {

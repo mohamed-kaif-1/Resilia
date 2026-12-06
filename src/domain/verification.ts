@@ -352,18 +352,28 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
         const postCheckDispatchHour = Math.max(asOfHour, expectedConfirmationHour);
         let checkContext = checkContextByHour.get(postCheckDispatchHour);
         if (checkContext === undefined) {
-          const checkSortedRequests = baseContext.sortedRequests.map((req) => ({
-            ...req,
-            dispatchHour: Math.max(
-              req.dispatchHour !== undefined ? req.dispatchHour : asOfHour,
+          const allAlreadyAtOrAfter = baseContext.sortedRequests.every(
+            (req) =>
+              (req.dispatchHour !== undefined ? req.dispatchHour : asOfHour) >=
               postCheckDispatchHour,
-            ),
-          }));
-          checkContext = {
-            ...baseContext,
-            sortedRequests: checkSortedRequests,
-            staticCandidatesByRequest: undefined,
-          };
+          );
+          if (allAlreadyAtOrAfter) {
+            checkContext = baseContext;
+          } else {
+            const checkSortedRequests = baseContext.sortedRequests.map((req) => ({
+              ...req,
+              dispatchHour: Math.max(
+                req.dispatchHour !== undefined ? req.dispatchHour : asOfHour,
+                postCheckDispatchHour,
+              ),
+            }));
+            checkContext = {
+              ...baseContext,
+              sortedRequests: checkSortedRequests,
+              staticCandidatesByRequest: undefined,
+              staticOptionsByLotIdx: undefined,
+            };
+          }
           checkContextByHour.set(postCheckDispatchHour, checkContext);
         }
 

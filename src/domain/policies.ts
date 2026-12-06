@@ -7,7 +7,7 @@ import {
   type TransferProposal,
 } from './allocation';
 import {
-  simulatePhysicalLedger,
+  simulatePhysicalLedgerCompact,
   type InTransitTransfer,
   type InventorySimulationResult,
 } from './inventory';
@@ -314,44 +314,11 @@ function countPhysicalReserveBreaches(params: {
 function runProcurementOnSimulation(
   scenario: ScenarioInput,
   baseline: BaselineProjectionResult,
-  simulation: InventorySimulationResult,
+  timelinesByPair: ReadonlyMap<string, readonly number[]>,
   procurementConfig: ProcurementConfig,
 ): { readonly plans: readonly ProcurementPlanResult[]; readonly totalBridgeGapUnits: number } {
   const plans: ProcurementPlanResult[] = [];
   let totalBridgeGapUnits = 0;
-
-  const timelinesByPair = new Map<string, number[]>();
-  for (const pair of baseline.byFacilityMedicine) {
-    if (pair.firstShortageHour !== null) {
-      timelinesByPair.set(
-        facilityMedicineKey(pair.facilityId, pair.medicineId),
-        new Array<number>(scenario.horizonHours).fill(0),
-      );
-    }
-  }
-
-  if (timelinesByPair.size > 0) {
-    const pairCount = baseline.byFacilityMedicine.length;
-    const points = simulation.byFacilityMedicineHour;
-    if (pairCount > 0 && points.length === pairCount * scenario.horizonHours) {
-      for (let pIdx = 0; pIdx < pairCount; pIdx++) {
-        const firstPt = points[pIdx]!;
-        const timeline = timelinesByPair.get(facilityMedicineKey(firstPt.facilityId, firstPt.medicineId));
-        if (timeline !== undefined) {
-          for (let h = 0; h < scenario.horizonHours; h++) {
-            timeline[h] = points[h * pairCount + pIdx]!.unmetUnits;
-          }
-        }
-      }
-    } else {
-      for (const pt of points) {
-        const timeline = timelinesByPair.get(facilityMedicineKey(pt.facilityId, pt.medicineId));
-        if (timeline !== undefined) {
-          timeline[pt.hour] = pt.unmetUnits;
-        }
-      }
-    }
-  }
 
   for (const pair of baseline.byFacilityMedicine) {
     if (pair.firstShortageHour === null) {
@@ -379,6 +346,7 @@ function finalizePolicyRun(params: {
   readonly policy: PolicyId;
   readonly scenario: ScenarioInput;
   readonly baseline: BaselineProjectionResult;
+  readonly shortagePairKeys: ReadonlySet<string>;
   readonly combinedHourlyDemand: readonly HourlyDemandEntry[];
   readonly physicalLotsById: ReadonlyMap<string, ObservedLot>;
   readonly physicalLotsByPair: ReadonlyMap<string, readonly ObservedLot[]>;
@@ -397,6 +365,7 @@ function finalizePolicyRun(params: {
     policy,
     scenario,
     baseline,
+    shortagePairKeys,
     combinedHourlyDemand,
     physicalLotsById,
     physicalLotsByPair,
@@ -446,21 +415,24 @@ function finalizePolicyRun(params: {
     checkAvailableOverflow: false,
   });
 
-  const simulation = simulatePhysicalLedger({
-    horizonHours: scenario.horizonHours,
-    facilities: scenario.facilities,
-    medicines: scenario.medicines,
-    observedLots: scenario.observedLots,
-    scheduledProcurements: scenario.scheduledProcurements,
-    hourlyDemand: combinedHourlyDemand,
-    transfers: inTransit,
-    worldTruth: worldTruthList,
-  });
+  const { result: simulation, timelines: compactTimelines } = simulatePhysicalLedgerCompact(
+    {
+      horizonHours: scenario.horizonHours,
+      facilities: scenario.facilities,
+      medicines: scenario.medicines,
+      observedLots: scenario.observedLots,
+      scheduledProcurements: scenario.scheduledProcurements,
+      hourlyDemand: combinedHourlyDemand,
+      transfers: inTransit,
+      worldTruth: worldTruthList,
+    },
+    shortagePairKeys,
+  );
 
   const { plans: procurementPlans, totalBridgeGapUnits } = runProcurementOnSimulation(
     scenario,
     baseline,
-    simulation,
+    compactTimelines,
     procurementConfig,
   );
 
@@ -546,6 +518,12 @@ export function evaluatePairedPolicies(
   const combinedHourlyDemand =
     getBaselineCombinedHourlyDemand(baseline) ?? buildCombinedHourlyDemand(baseline);
   const requests = buildShortageRequests(scenario, baseline);
+  const shortagePairKeys = new Set<string>();
+  for (const pair of baseline.byFacilityMedicine) {
+    if (pair.firstShortageHour !== null) {
+      shortagePairKeys.add(facilityMedicineKey(pair.facilityId, pair.medicineId));
+    }
+  }
   const truthByLotId = getTruthMap(scenario.worldTruth);
   const physicalLots = buildPhysicalLots(scenario.observedLots, truthByLotId);
 
@@ -640,6 +618,7 @@ export function evaluatePairedPolicies(
     policy: 'ledger-only',
     scenario,
     baseline,
+    shortagePairKeys,
     combinedHourlyDemand,
     physicalLotsById,
     physicalLotsByPair,
@@ -758,6 +737,7 @@ export function evaluatePairedPolicies(
     policy: 'always-confirm',
     scenario,
     baseline,
+    shortagePairKeys,
     combinedHourlyDemand,
     physicalLotsById,
     physicalLotsByPair,
@@ -845,6 +825,7 @@ export function evaluatePairedPolicies(
     policy: 'targeted-verification',
     scenario,
     baseline,
+    shortagePairKeys,
     combinedHourlyDemand,
     physicalLotsById,
     physicalLotsByPair,

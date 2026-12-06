@@ -33,6 +33,7 @@ export interface MaxTransferableLotInput {
   readonly existingTransfersByLot?: ReadonlyMap<string, number>;
   readonly defaultProtectionWindowHours?: number;
   readonly precomputedDemandByHour?: Int32Array;
+  readonly alreadyFefoSorted?: boolean;
 }
 
 export interface MaxTransferableResult {
@@ -294,26 +295,27 @@ function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
     }
   }
 
-  // Sort baseLotIds/baseExpiries/baseUnits in place by (expiryHour asc, lotId asc) via insertion sort
   const lotCount = baseLotIds.length;
-  for (let i = 1; i < lotCount; i++) {
-    const curId = baseLotIds[i]!;
-    const curExp = baseExpiries[i]!;
-    const curUnits = baseUnits[i]!;
-    let j = i - 1;
-    while (
-      j >= 0 &&
-      (baseExpiries[j]! > curExp ||
-        (baseExpiries[j]! === curExp && baseLotIds[j]!.localeCompare(curId) > 0))
-    ) {
-      baseLotIds[j + 1] = baseLotIds[j]!;
-      baseExpiries[j + 1] = baseExpiries[j]!;
-      baseUnits[j + 1] = baseUnits[j]!;
-      j -= 1;
+  if (!input.alreadyFefoSorted) {
+    for (let i = 1; i < lotCount; i++) {
+      const curId = baseLotIds[i]!;
+      const curExp = baseExpiries[i]!;
+      const curUnits = baseUnits[i]!;
+      let j = i - 1;
+      while (
+        j >= 0 &&
+        (baseExpiries[j]! > curExp ||
+          (baseExpiries[j]! === curExp && baseLotIds[j]!.localeCompare(curId) > 0))
+      ) {
+        baseLotIds[j + 1] = baseLotIds[j]!;
+        baseExpiries[j + 1] = baseExpiries[j]!;
+        baseUnits[j + 1] = baseUnits[j]!;
+        j -= 1;
+      }
+      baseLotIds[j + 1] = curId;
+      baseExpiries[j + 1] = curExp;
+      baseUnits[j + 1] = curUnits;
     }
-    baseLotIds[j + 1] = curId;
-    baseExpiries[j + 1] = curExp;
-    baseUnits[j + 1] = curUnits;
   }
   const targetFefoPos = baseLotIds.indexOf(lotId);
   const scratchUnits = sharedScratchUnits;

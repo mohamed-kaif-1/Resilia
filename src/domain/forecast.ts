@@ -78,14 +78,15 @@ interface NonMissingPoint {
   readonly stockoutCensored: boolean;
 }
 
-export function forecastTrailingAverageAtOrigin(
+function forecastTrailingAveragePrefix(
   historyBeforeOrigin: readonly DailyUsageObservation[],
-  windowDays = DEFAULT_TRAILING_WINDOW_DAYS,
+  endLength: number,
+  windowDays: number,
 ): { readonly value: number | null; readonly censoredFallbackUsed: boolean } {
   const limit = Math.max(1, windowDays);
   let found = 0;
-  let startIdx = historyBeforeOrigin.length;
-  for (let i = historyBeforeOrigin.length - 1; i >= 0; i--) {
+  let startIdx = endLength;
+  for (let i = endLength - 1; i >= 0; i--) {
     if (historyBeforeOrigin[i]!.observedUnits !== null) {
       found += 1;
       startIdx = i;
@@ -104,7 +105,7 @@ export function forecastTrailingAverageAtOrigin(
   let uncensoredSum = 0;
   let hasCensored = false;
 
-  for (let i = startIdx; i < historyBeforeOrigin.length; i++) {
+  for (let i = startIdx; i < endLength; i++) {
     const obs = historyBeforeOrigin[i]!;
     if (obs.observedUnits !== null) {
       allCount += 1;
@@ -124,8 +125,16 @@ export function forecastTrailingAverageAtOrigin(
   return { value: allSum / allCount, censoredFallbackUsed: hasCensored };
 }
 
-export function forecastSeasonalNaiveAtOrigin(
+export function forecastTrailingAverageAtOrigin(
   historyBeforeOrigin: readonly DailyUsageObservation[],
+  windowDays = DEFAULT_TRAILING_WINDOW_DAYS,
+): { readonly value: number | null; readonly censoredFallbackUsed: boolean } {
+  return forecastTrailingAveragePrefix(historyBeforeOrigin, historyBeforeOrigin.length, windowDays);
+}
+
+function forecastSeasonalNaivePrefix(
+  historyBeforeOrigin: readonly DailyUsageObservation[],
+  endLength: number,
   originDayIndex: number,
   horizonStepK: number,
 ): { readonly value: number | null; readonly censoredFallbackUsed: boolean } {
@@ -155,7 +164,7 @@ export function forecastSeasonalNaiveAtOrigin(
   let bestPriorUncensoredDay = 0;
   let bestPriorUncensoredVal = 0;
 
-  for (let i = 0; i < historyBeforeOrigin.length; i++) {
+  for (let i = 0; i < endLength; i++) {
     const obs = historyBeforeOrigin[i]!;
     if (obs.dayIndex >= originDayIndex || obs.observedUnits === null) {
       continue;
@@ -222,6 +231,19 @@ export function forecastSeasonalNaiveAtOrigin(
     return { value: latestUncensoredVal, censoredFallbackUsed: false };
   }
   return { value: latestAllVal, censoredFallbackUsed: hasAllCensored };
+}
+
+export function forecastSeasonalNaiveAtOrigin(
+  historyBeforeOrigin: readonly DailyUsageObservation[],
+  originDayIndex: number,
+  horizonStepK: number,
+): { readonly value: number | null; readonly censoredFallbackUsed: boolean } {
+  return forecastSeasonalNaivePrefix(
+    historyBeforeOrigin,
+    historyBeforeOrigin.length,
+    originDayIndex,
+    horizonStepK,
+  );
 }
 
 function forecastAtOriginPrepared(
@@ -452,27 +474,52 @@ export function generateFacilityMedicineForecast(
     const residuals: number[] = [];
     let anyCensoredFallback = false;
 
-    for (const origin of selectionOrigins) {
-      const slice = forecastAtOriginPrepared(
-        series,
-        actualByDay,
-        origin,
-        model,
-        evaluatedHorizonDays,
-        trailingWindowDays,
-      );
-      if (slice.censoredFallbackUsed) {
-        anyCensoredFallback = true;
-      }
-      for (const pred of slice.predictions) {
-        if (pred.targetDayIndex >= firstHeldBackOrigin) {
-          continue;
+    if (evaluatedHorizonDays === 1) {
+      let endIdx = 0;
+      for (const origin of selectionOrigins) {
+        while (endIdx < series.length && series[endIdx]!.dayIndex < origin) {
+          endIdx += 1;
         }
-        if (pred.actualUnits !== null) {
-          const err = Math.abs(pred.actualUnits - pred.predictedRaw);
-          absErrorSum += err;
-          residuals.push(err);
-          count += 1;
+        const res =
+          model === 'trailing-average'
+            ? forecastTrailingAveragePrefix(series, endIdx, trailingWindowDays)
+            : forecastSeasonalNaivePrefix(series, endIdx, origin, 1);
+        if (res.censoredFallbackUsed) {
+          anyCensoredFallback = true;
+        }
+        if (origin < firstHeldBackOrigin) {
+          const actual = actualByDay.get(origin) ?? null;
+          if (actual !== null) {
+            const err = Math.abs(actual - (res.value ?? 0));
+            absErrorSum += err;
+            residuals.push(err);
+            count += 1;
+          }
+        }
+      }
+    } else {
+      for (const origin of selectionOrigins) {
+        const slice = forecastAtOriginPrepared(
+          series,
+          actualByDay,
+          origin,
+          model,
+          evaluatedHorizonDays,
+          trailingWindowDays,
+        );
+        if (slice.censoredFallbackUsed) {
+          anyCensoredFallback = true;
+        }
+        for (const pred of slice.predictions) {
+          if (pred.targetDayIndex >= firstHeldBackOrigin) {
+            continue;
+          }
+          if (pred.actualUnits !== null) {
+            const err = Math.abs(pred.actualUnits - pred.predictedRaw);
+            absErrorSum += err;
+            residuals.push(err);
+            count += 1;
+          }
         }
       }
     }
@@ -504,30 +551,59 @@ export function generateFacilityMedicineForecast(
   let heldOutCoveredCount = 0;
   let heldOutCensoredFallback = false;
 
-  for (const origin of heldBackOrigins) {
-    const slice = forecastAtOriginPrepared(
-      series,
-      actualByDay,
-      origin,
-      selectedModel,
-      evaluatedHorizonDays,
-      trailingWindowDays,
-    );
-    if (slice.censoredFallbackUsed) {
-      heldOutCensoredFallback = true;
-    }
-    for (const pred of slice.predictions) {
-      if (pred.targetDayIndex >= 0 || pred.actualUnits === null) {
-        continue;
+  if (evaluatedHorizonDays === 1) {
+    let endIdx = 0;
+    for (const origin of heldBackOrigins) {
+      while (endIdx < series.length && series[endIdx]!.dayIndex < origin) {
+        endIdx += 1;
       }
-      const err = Math.abs(pred.actualUnits - pred.predictedRaw);
-      heldOutAbsErrorSum += err;
-      heldOutSampleSize += 1;
+      const res =
+        selectedModel === 'trailing-average'
+          ? forecastTrailingAveragePrefix(series, endIdx, trailingWindowDays)
+          : forecastSeasonalNaivePrefix(series, endIdx, origin, 1);
+      if (res.censoredFallbackUsed) {
+        heldOutCensoredFallback = true;
+      }
+      const actual = actualByDay.get(origin) ?? null;
+      if (origin < 0 && actual !== null) {
+        const predictedRaw = res.value ?? 0;
+        const err = Math.abs(actual - predictedRaw);
+        heldOutAbsErrorSum += err;
+        heldOutSampleSize += 1;
 
-      const low = Math.max(0, Math.round(pred.predictedRaw - qBand));
-      const high = Math.max(0, Math.round(pred.predictedRaw + qBand));
-      if (pred.actualUnits >= low && pred.actualUnits <= high) {
-        heldOutCoveredCount += 1;
+        const low = Math.max(0, Math.round(predictedRaw - qBand));
+        const high = Math.max(0, Math.round(predictedRaw + qBand));
+        if (actual >= low && actual <= high) {
+          heldOutCoveredCount += 1;
+        }
+      }
+    }
+  } else {
+    for (const origin of heldBackOrigins) {
+      const slice = forecastAtOriginPrepared(
+        series,
+        actualByDay,
+        origin,
+        selectedModel,
+        evaluatedHorizonDays,
+        trailingWindowDays,
+      );
+      if (slice.censoredFallbackUsed) {
+        heldOutCensoredFallback = true;
+      }
+      for (const pred of slice.predictions) {
+        if (pred.targetDayIndex >= 0 || pred.actualUnits === null) {
+          continue;
+        }
+        const err = Math.abs(pred.actualUnits - pred.predictedRaw);
+        heldOutAbsErrorSum += err;
+        heldOutSampleSize += 1;
+
+        const low = Math.max(0, Math.round(pred.predictedRaw - qBand));
+        const high = Math.max(0, Math.round(pred.predictedRaw + qBand));
+        if (pred.actualUnits >= low && pred.actualUnits <= high) {
+          heldOutCoveredCount += 1;
+        }
       }
     }
   }

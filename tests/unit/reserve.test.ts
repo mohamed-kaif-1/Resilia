@@ -228,6 +228,39 @@ describe('Donor reserve protection (explicit floor & demand+buffer modes)', () =
     expect(unmetEval.feasible).toBe(false);
     expect(unmetEval.unmetDonorDemandUnits).toBe(2);
     expect(unmetEval.reason?.code).toBe('DONOR_RESERVE');
+
+    const tieFefoMax = computeMaxTransferableForLot({
+      lotId: 'LOT-Z',
+      facilityId: 'B',
+      medicineId: 'X',
+      donorLots: [
+        {
+          lotId: 'LOT-Z',
+          facilityId: 'B',
+          medicineId: 'X',
+          observedTotalUnits: 5,
+          committedUnits: 0,
+          countTimestampHour: 0,
+          expiryHour: 50,
+        },
+        {
+          lotId: 'LOT-A',
+          facilityId: 'B',
+          medicineId: 'X',
+          observedTotalUnits: 5,
+          committedUnits: 0,
+          countTimestampHour: 0,
+          expiryHour: 50,
+        },
+      ],
+      reserveRule: {
+        facilityId: 'B',
+        medicineId: 'X',
+        protectionWindowHours: 2,
+      },
+      hourlyDemand: [{ facilityId: 'B', medicineId: 'X', hour: 0, demandUnits: 5 }],
+    });
+    expect(tieFefoMax.maxTransferableUnits).toBe(5);
   });
 
   it('handles edge cases: zero remaining stock, missing/expired lot, already-breached baseline, full transfer', () => {
