@@ -37,7 +37,7 @@ export function HeaderBar({
   const benchmarkOptions = scenarios.filter((item) => item.group === 'Paired Benchmark Suite');
 
   return (
-    <>
+    <header className="app-header-wrap">
       <div className="sim-banner" role="note" aria-label="Simulation notice">
         <span className="sim-badge">SIMULATED DECISION SUPPORT</span>
         <span>
@@ -46,7 +46,7 @@ export function HeaderBar({
         </span>
       </div>
 
-      <header className="app-header">
+      <div className="app-header">
         <div className="header-top-row">
           <div className="header-title-block">
             <p className="eyebrow">Multi-Facility Pharmacy Supply Triage</p>
@@ -130,7 +130,7 @@ export function HeaderBar({
         >
           {statusAnnouncement}
         </div>
-      </header>
-    </>
+      </div>
+    </header>
   );
 }
