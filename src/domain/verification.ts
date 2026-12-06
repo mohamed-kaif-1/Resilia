@@ -353,9 +353,7 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
         let checkContext = checkContextByHour.get(postCheckDispatchHour);
         if (checkContext === undefined) {
           const allAlreadyAtOrAfter = baseContext.sortedRequests.every(
-            (req) =>
-              (req.dispatchHour !== undefined ? req.dispatchHour : asOfHour) >=
-              postCheckDispatchHour,
+            (req) => req.dispatchHour !== undefined && req.dispatchHour >= postCheckDispatchHour,
           );
           if (allAlreadyAtOrAfter) {
             checkContext = baseContext;
@@ -370,7 +368,9 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
             checkContext = {
               ...baseContext,
               sortedRequests: checkSortedRequests,
+              allRequestsHaveDispatchHour: true,
               staticCandidatesByRequest: undefined,
+              staticCandidatesAsOfHour: undefined,
               staticOptionsByLotIdx: undefined,
             };
           }

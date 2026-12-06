@@ -489,4 +489,168 @@ describe('Verify Before Transfer planning & ranking', () => {
     expect(result.excludedChecks[0]?.reason.code).toBe('CHECK_TOO_LATE');
     expect(result.excludedChecks[0]?.reason.evidence.arrivalHourAfterCheck).toBeNull();
   });
+
+  it('resolves omitted dispatchHour to asOfHour when confirmation <= asOfHour (no NaN arrivalHour bypass)', () => {
+    // Expiry-at-arrival case: asOfHour=10, confirmationHour=8 <= 10, travel=4 -> arrival=14.
+    // With expiryHour=14 <= arrivalHour 14 -> EXPIRY_AT_ARRIVAL.
+    const shortDatedRes = planWithVerification({
+      asOfHour: 10,
+      dispatchCutoffHour: 12,
+      staleThresholdHours: 5,
+      defaultConfirmationHour: 8,
+      facilities: goldenFacilities,
+      medicines: goldenMedicines,
+      observedLots: [
+        {
+          lotId: 'LOT-SHORT-DATED',
+          facilityId: 'B',
+          medicineId: 'X',
+          observedTotalUnits: 50,
+          committedUnits: 0,
+          countTimestampHour: 0,
+          expiryHour: 14,
+          plausibleLowUnits: 10,
+          plausibleHighUnits: 50,
+          verificationRequired: true,
+        },
+      ],
+      routes: [
+        {
+          routeId: 'R-BA',
+          fromFacilityId: 'B',
+          toFacilityId: 'A',
+          travelHours: 4,
+          capacityUnits: 50,
+          available: true,
+          supportedStorageTypes: ['ambient'],
+        },
+      ],
+      requests: [
+        // dispatchHour intentionally omitted (undefined)
+        { requestId: 'REQ-A', facilityId: 'A', medicineId: 'X', needByHour: 20, unmetUnits: 30 },
+      ],
+    });
+
+    expect(shortDatedRes.rankedChecks).toEqual([]);
+    expect(shortDatedRes.excludedChecks).toHaveLength(1);
+    expect(shortDatedRes.excludedChecks[0]?.decisionSwingUnits).toBe(0);
+    expect(shortDatedRes.excludedChecks[0]?.reason.code).toBe('VERIFICATION_UNNEEDED');
+    for (const p of shortDatedRes.finalAllocation.proposals) {
+      expect(Number.isNaN(p.arrivalHour)).toBe(false);
+    }
+
+    // Also verify confirmed reveal of LOT-SHORT-DATED rejects with EXPIRY_AT_ARRIVAL and numeric arrivalHour 14
+    const confirmedShortDated = planWithVerification({
+      asOfHour: 10,
+      dispatchCutoffHour: 12,
+      staleThresholdHours: 5,
+      defaultConfirmationHour: 8,
+      confirmedLotIds: new Set(['LOT-SHORT-DATED']),
+      facilities: goldenFacilities,
+      medicines: goldenMedicines,
+      observedLots: [
+        {
+          lotId: 'LOT-SHORT-DATED',
+          facilityId: 'B',
+          medicineId: 'X',
+          observedTotalUnits: 50,
+          committedUnits: 0,
+          countTimestampHour: 10,
+          expiryHour: 14,
+        },
+      ],
+      routes: [
+        {
+          routeId: 'R-BA',
+          fromFacilityId: 'B',
+          toFacilityId: 'A',
+          travelHours: 4,
+          capacityUnits: 50,
+          available: true,
+          supportedStorageTypes: ['ambient'],
+        },
+      ],
+      requests: [
+        { requestId: 'REQ-A', facilityId: 'A', medicineId: 'X', needByHour: 20, unmetUnits: 30 },
+      ],
+    });
+    expect(confirmedShortDated.finalAllocation.proposals).toEqual([]);
+    const expiryRejection = confirmedShortDated.finalAllocation.rejectedOptions.find(
+      (r) => r.lotId === 'LOT-SHORT-DATED',
+    );
+    expect(expiryRejection?.reasons.some((r) => r.code === 'EXPIRY_AT_ARRIVAL')).toBe(true);
+    expect(
+      expiryRejection?.reasons.find((r) => r.code === 'EXPIRY_AT_ARRIVAL')?.evidence.arrivalHour,
+    ).toBe(14);
+
+    // Need-by deadline case: REQ-D keeps check timely (10+2=12 <= 20), while REQ-A misses deadline (10+6=16 > 15).
+    const facilitiesWithD: Facility[] = [
+      ...goldenFacilities,
+      { facilityId: 'D', name: 'Clinic D', supportedStorageTypes: ['ambient'] },
+    ];
+    const mixedDeadlineRes = planWithVerification({
+      asOfHour: 10,
+      dispatchCutoffHour: 12,
+      staleThresholdHours: 5,
+      defaultConfirmationHour: 8,
+      facilities: facilitiesWithD,
+      medicines: goldenMedicines,
+      observedLots: [
+        {
+          lotId: 'LOT-B1',
+          facilityId: 'B',
+          medicineId: 'X',
+          observedTotalUnits: 40,
+          committedUnits: 0,
+          countTimestampHour: 0,
+          expiryHour: 200,
+          plausibleLowUnits: 0,
+          plausibleHighUnits: 40,
+          verificationRequired: true,
+        },
+      ],
+      routes: [
+        {
+          routeId: 'R-BA',
+          fromFacilityId: 'B',
+          toFacilityId: 'A',
+          travelHours: 6,
+          capacityUnits: 50,
+          available: true,
+          supportedStorageTypes: ['ambient'],
+        },
+        {
+          routeId: 'R-BD',
+          fromFacilityId: 'B',
+          toFacilityId: 'D',
+          travelHours: 2,
+          capacityUnits: 50,
+          available: true,
+          supportedStorageTypes: ['ambient'],
+        },
+      ],
+      requests: [
+        // Both omit dispatchHour -> resolved to asOfHour=10
+        { requestId: 'REQ-A', facilityId: 'A', medicineId: 'X', needByHour: 15, unmetUnits: 30 },
+        { requestId: 'REQ-D', facilityId: 'D', medicineId: 'X', needByHour: 20, unmetUnits: 5 },
+      ],
+      revealedCounts: [{ lotId: 'LOT-B1', revealedTotalUnits: 40, revealedAtHour: 8 }],
+    });
+
+    // Only REQ-D (5 units) can be met on time; REQ-A (10+6=16 > 15) must NOT inflate swing!
+    expect(mixedDeadlineRes.rankedChecks).toHaveLength(1);
+    expect(mixedDeadlineRes.rankedChecks[0]?.highAllocatedUnits).toBe(5);
+    expect(mixedDeadlineRes.rankedChecks[0]?.decisionSwingUnits).toBe(5);
+    expect(mixedDeadlineRes.finalAllocation.proposals).toHaveLength(1);
+    expect(mixedDeadlineRes.finalAllocation.proposals[0]?.requestId).toBe('REQ-D');
+    expect(mixedDeadlineRes.finalAllocation.proposals[0]?.dispatchHour).toBe(10);
+    expect(mixedDeadlineRes.finalAllocation.proposals[0]?.arrivalHour).toBe(12);
+    const lateRej = mixedDeadlineRes.finalAllocation.rejectedOptions.find(
+      (r) => r.requestId === 'REQ-A' && r.lotId === 'LOT-B1',
+    );
+    expect(lateRej?.reasons.some((r) => r.code === 'ARRIVAL_AFTER_DEADLINE')).toBe(true);
+    expect(lateRej?.reasons.find((r) => r.code === 'ARRIVAL_AFTER_DEADLINE')?.evidence.arrivalHour).toBe(
+      16,
+    );
+  });
 });

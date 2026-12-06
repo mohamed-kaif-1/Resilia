@@ -147,6 +147,7 @@ export interface AllocationContext {
   readonly pairKeys: readonly string[];
   readonly demandByPair: ReadonlyMap<string, readonly HourlyDemandEntry[]>;
   readonly sortedRequests: readonly ShortageRequest[];
+  readonly allRequestsHaveDispatchHour: boolean;
   readonly lotPairIdx: Int32Array;
   readonly baseObservedLots: readonly ObservedLot[];
   readonly baseLotsByPairArr: ReadonlyArray<readonly ObservedLot[]>;
@@ -163,6 +164,7 @@ export interface AllocationContext {
   readonly cachedMaxAtVer0: Int32Array;
   cachedMaxAtVer0Window: number;
   staticCandidatesByRequest?: StaticCandidateOption[][] | undefined;
+  staticCandidatesAsOfHour?: number | undefined;
   staticOptionsByLotIdx?: Array<
     Array<{ readonly reqIdx: number; readonly opt: StaticCandidateOption }>
   > | undefined;
@@ -269,6 +271,10 @@ export function prepareAllocationContext(input: {
     return a.requestId.localeCompare(b.requestId);
   });
 
+  const allRequestsHaveDispatchHour = sortedRequests.every(
+    (req) => req.dispatchHour !== undefined,
+  );
+
   const pairKeyToIdx = new Map<string, number>();
   const pairKeys: string[] = [];
   const pairReserveRules: Array<DonorReserveRule | undefined> = [];
@@ -320,6 +326,7 @@ export function prepareAllocationContext(input: {
     pairKeys,
     demandByPair,
     sortedRequests,
+    allRequestsHaveDispatchHour,
     lotPairIdx,
     baseObservedLots: observedLots,
     baseLotsByPairArr,
@@ -362,8 +369,12 @@ function compareCandidateOrder(
 function getOrBuildStaticCandidates(
   context: AllocationContext,
   observedLots: readonly ObservedLot[],
+  asOfHour: number,
 ): StaticCandidateOption[][] {
-  if (context.staticCandidatesByRequest !== undefined) {
+  if (
+    context.staticCandidatesByRequest !== undefined &&
+    (context.allRequestsHaveDispatchHour || context.staticCandidatesAsOfHour === asOfHour)
+  ) {
     return context.staticCandidatesByRequest;
   }
 
@@ -388,7 +399,7 @@ function getOrBuildStaticCandidates(
       result[reqIdx] = [];
       continue;
     }
-    const dispatchHour = req.dispatchHour!;
+    const dispatchHour = req.dispatchHour !== undefined ? req.dispatchHour : asOfHour;
     const options: Array<StaticCandidateOption & { readonly lot: ObservedLot }> = [];
     for (const route of context.routesByTo.get(req.facilityId)!) {
       const pairLots = lotsByPair.get(facilityMedicineKey(route.fromFacilityId, req.medicineId));
@@ -424,6 +435,7 @@ function getOrBuildStaticCandidates(
     result[reqIdx] = options;
   }
 
+  context.staticCandidatesAsOfHour = asOfHour;
   context.staticCandidatesByRequest = result;
   const byLotIdx: Array<Array<{ readonly reqIdx: number; readonly opt: StaticCandidateOption }>> =
     Array.from({ length: observedLots.length }, () => []);
@@ -568,7 +580,7 @@ export function allocateTransfersWithContext(
   let totalRemainingUnmetUnits = 0;
 
   if (!collectDiagnostics) {
-    const staticByReq = getOrBuildStaticCandidates(context, observedLots);
+    const staticByReq = getOrBuildStaticCandidates(context, observedLots, asOfHour);
     const remRouteCapArr = context.scratchRouteCap;
     remRouteCapArr.set(context.baseRouteCapArr);
 
@@ -624,6 +636,7 @@ export function allocateTransfersWithContext(
           continue;
         }
         const req = sortedRequests[lastReqIdx]!;
+        const dispatchHour = req.dispatchHour !== undefined ? req.dispatchHour : asOfHour;
         proposalCounter += 1;
         proposals.push({
           transferId: `XFER-${String(proposalCounter).padStart(3, '0')}`,
@@ -633,7 +646,7 @@ export function allocateTransfersWithContext(
           toFacilityId: req.facilityId,
           medicineId: req.medicineId,
           routeId: opt.route.routeId,
-          dispatchHour: req.dispatchHour!,
+          dispatchHour,
           arrivalHour: opt.arrivalHour,
           quantityUnits: qty,
           expiryHour: ovLot.expiryHour,
@@ -671,17 +684,20 @@ export function allocateTransfersWithContext(
       );
     }
 
-    if (context.lastExcludedSet !== excludedLotIds) {
-      const mask = new Uint8Array(observedLots.length);
-      for (let i = 0; i < observedLots.length; i++) {
-        if (excludedLotIds!.has(observedLots[i]!.lotId)) {
-          mask[i] = 1;
+    let excludedMask: Uint8Array | undefined;
+    if (excludedLotIds !== undefined) {
+      if (context.lastExcludedSet !== excludedLotIds) {
+        const mask = new Uint8Array(observedLots.length);
+        for (let i = 0; i < observedLots.length; i++) {
+          if (excludedLotIds.has(observedLots[i]!.lotId)) {
+            mask[i] = 1;
+          }
         }
+        context.excludedMask = mask;
+        context.lastExcludedSet = excludedLotIds;
       }
-      context.excludedMask = mask;
-      context.lastExcludedSet = excludedLotIds;
+      excludedMask = context.excludedMask!;
     }
-    const excludedMask = context.excludedMask!;
 
     const scratchPairVer = context.scratchPairVer;
     scratchPairVer.fill(0);
@@ -703,7 +719,7 @@ export function allocateTransfersWithContext(
         continue;
       }
 
-      const dispatchHour = req.dispatchHour!;
+      const dispatchHour = req.dispatchHour !== undefined ? req.dispatchHour : asOfHour;
 
       for (let oIdx = 0; oIdx < staticOptions.length; oIdx++) {
         if (remNeed === 0) {
@@ -715,7 +731,11 @@ export function allocateTransfersWithContext(
           lotOverride !== undefined && opt.lotIdx === lotOverride.lotIdx
             ? lotOverride.lot
             : observedLots[opt.lotIdx]!;
-        if (excludedMask[opt.lotIdx] === 1 && lot.lotId !== unexcludedLotId) {
+        if (
+          excludedMask !== undefined &&
+          excludedMask[opt.lotIdx] === 1 &&
+          lot.lotId !== unexcludedLotId
+        ) {
           continue;
         }
 

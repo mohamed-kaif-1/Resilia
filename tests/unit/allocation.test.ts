@@ -368,4 +368,92 @@ describe('Shared-ledger multi-request allocation', () => {
     expect(fastResult.totalAllocatedUnits).toBe(result.totalAllocatedUnits);
     expect(fastResult.totalRemainingUnmetUnits).toBe(result.totalRemainingUnmetUnits);
   });
+
+  it('uses asOfHour fallback and invalidates static candidate cache when dispatchHour is omitted', () => {
+    const lots: ObservedLot[] = [
+      {
+        lotId: 'LOT-B1',
+        facilityId: 'B',
+        medicineId: 'X',
+        observedTotalUnits: 30,
+        committedUnits: 0,
+        countTimestampHour: 10,
+        expiryHour: 200,
+      },
+    ];
+    const routes: Route[] = [
+      {
+        routeId: 'R-BA',
+        fromFacilityId: 'B',
+        toFacilityId: 'A',
+        travelHours: 8,
+        capacityUnits: 50,
+        available: true,
+        supportedStorageTypes: ['ambient'],
+      },
+    ];
+    const requests = [
+      // dispatchHour intentionally omitted
+      { requestId: 'REQ-1', facilityId: 'A', medicineId: 'X', needByHour: 20, unmetUnits: 15 },
+    ];
+    const sharedCtx = prepareAllocationContext({
+      facilities,
+      medicines,
+      observedLots: lots,
+      routes,
+      requests,
+    });
+
+    // Call 1 at asOfHour=10 -> arrival=18 <= 20 -> succeeds with dispatchHour=10, arrivalHour=18
+    const earlyFast = allocateTransfersWithContext(
+      {
+        asOfHour: 10,
+        facilities,
+        medicines,
+        observedLots: lots,
+        routes,
+        requests,
+      },
+      sharedCtx,
+      false,
+    );
+    expect(earlyFast.totalAllocatedUnits).toBe(15);
+    expect(earlyFast.proposals[0]?.dispatchHour).toBe(10);
+    expect(earlyFast.proposals[0]?.arrivalHour).toBe(18);
+
+    // Call 2 reusing same sharedCtx & same asOfHour=10 -> cache hit, identical result
+    const earlyFastCached = allocateTransfersWithContext(
+      {
+        asOfHour: 10,
+        facilities,
+        medicines,
+        observedLots: lots,
+        routes,
+        requests,
+        lotOverride: { lotIdx: 0, lot: lots[0]! },
+        onlyCandidateLotIdx: 0,
+      },
+      sharedCtx,
+      false,
+    );
+    expect(earlyFastCached.totalAllocatedUnits).toBe(15);
+    expect(earlyFastCached.proposals[0]?.dispatchHour).toBe(10);
+    expect(earlyFastCached.proposals[0]?.arrivalHour).toBe(18);
+
+    // Call 3 reusing same sharedCtx at later asOfHour=15 -> arrival=23 > 20 -> must NOT reuse stale cache!
+    const lateFast = allocateTransfersWithContext(
+      {
+        asOfHour: 15,
+        facilities,
+        medicines,
+        observedLots: lots,
+        routes,
+        requests,
+      },
+      sharedCtx,
+      false,
+    );
+    expect(lateFast.totalAllocatedUnits).toBe(0);
+    expect(lateFast.proposals).toEqual([]);
+  });
 });
