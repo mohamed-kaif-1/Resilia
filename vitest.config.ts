@@ -8,6 +8,20 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/domain/**/*.ts'],
       reporter: ['text', 'json-summary'],
+      thresholds: {
+        'src/domain/eligibility.ts': {
+          lines: 100,
+          branches: 100,
+        },
+        'src/domain/reserve.ts': {
+          lines: 100,
+          branches: 100,
+        },
+        'src/domain/allocation.ts': {
+          lines: 100,
+          branches: 100,
+        },
+      },
     },
   },
 });
