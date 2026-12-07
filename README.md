@@ -17,7 +17,7 @@ npm ci
 # 2. Start the interactive development dashboard
 npm run dev
 
-# 3. Or build and preview the production bundle locally (http://127.0.0.1:4173)
+# 3. Or build and preview the production bundle locally (http://localhost:4173, or pass -- --host 127.0.0.1)
 npm run build
 npm run preview
 ```
