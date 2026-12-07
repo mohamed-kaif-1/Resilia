@@ -13,15 +13,12 @@ const ALL_ROUTES = [
   'comparison',
 ] as const;
 
-async function expectNoSeriousOrCriticalA11yViolations(page: Page, contextLabel: string) {
+async function expectZeroAxeViolations(page: Page, contextLabel: string) {
   const results = await new AxeBuilder({ page }).analyze();
-  const severe = results.violations.filter(
-    (v) => v.impact === 'serious' || v.impact === 'critical',
-  );
   expect(
-    severe,
-    `Expected 0 serious/critical axe violations for ${contextLabel}, found: ${JSON.stringify(
-      severe.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length })),
+    results.violations,
+    `Expected 0 axe violations (all severities) for ${contextLabel}, found: ${JSON.stringify(
+      results.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length })),
     )}`,
   ).toEqual([]);
 }
@@ -55,57 +52,77 @@ async function expectNoHorizontalOverflow(page: Page, label: string) {
   ).toBeLessThanOrEqual(dims.innerWidth);
 }
 
-test.describe('RESILIA Accessibility, Responsive Widths (1366/768/390) & E3 Performance', () => {
-  test('passes axe-core and zero overflow across all 7 pages at desktop 1366x900 and tablet 768x1024', async ({
+test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) & E3 Performance', () => {
+  test('passes zero axe violations across all 7 pages at 1366x900, 768x1024, 640x450 (200% zoom), and 320x640 reflow', async ({
     page,
   }) => {
     for (const vp of [
       { width: 1366, height: 900, label: 'desktop-1366' },
       { width: 768, height: 1024, label: 'tablet-768' },
+      { width: 640, height: 450, label: 'zoom-200pct-640' },
+      { width: 320, height: 640, label: 'reflow-320' },
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const route of ALL_ROUTES) {
         await page.goto(`/#/${route}`);
         await expect(page.getByTestId(`page-${route}`)).toBeVisible();
         await expectNoHorizontalOverflow(page, `${vp.label}-${route}`);
-        await expectNoSeriousOrCriticalA11yViolations(page, `${vp.label}-${route}`);
+        await expectZeroAxeViolations(page, `${vp.label}-${route}`);
       }
     }
   });
 
-  test('supports mobile navigation drawer, axe-core, and zero horizontal overflow at 390x844', async ({
+  test('traps focus inside mobile navigation drawer, handles Escape focus return, and prevents overflow at 390x844 and 320x640', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#/overview');
     await expectNoHorizontalOverflow(page, 'mobile-390-overview');
-    await expectNoSeriousOrCriticalA11yViolations(page, 'mobile-390-overview');
 
-    // Open mobile navigation drawer and switch to Verification
     const menuBtn = page.getByTestId('mobile-menu-button');
-    await expect(menuBtn).toBeVisible();
+    const drawer = page.getByRole('dialog', { name: 'Site navigation' });
+    const closeBtn = page.getByTestId('mobile-drawer-close');
+
+    // Open drawer -> initial focus moves to Close button
     await menuBtn.click();
-    await expect(page.getByRole('dialog', { name: 'Site navigation' })).toBeVisible();
+    await expect(drawer).toBeVisible();
+    await expect(closeBtn).toBeFocused();
+
+    // Shift+Tab from Close wraps to last drawer link; Tab wraps back to Close (never escapes behind modal)
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByTestId('mobile-nav-comparison')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(closeBtn).toBeFocused();
+
+    // Escape closes drawer and returns focus cleanly to Menu button
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(menuBtn).toBeFocused();
+
+    // Navigate via mobile drawer -> closes drawer and focuses main workspace
+    await menuBtn.click();
     await page.getByTestId('mobile-nav-verification').click();
-
     await expect(page.getByTestId('page-verification')).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Site navigation' })).toBeHidden();
+    await expect(drawer).toBeHidden();
+    await expect(page.locator('#main-workspace')).toBeFocused();
     await expectNoHorizontalOverflow(page, 'mobile-390-verification');
-    await expectNoSeriousOrCriticalA11yViolations(page, 'mobile-390-verification');
+    await expectZeroAxeViolations(page, 'mobile-390-verification');
 
-    // Compare plans on mobile and check remaining routes for overflow
+    // Compare plans on mobile and verify zero overflow across remaining routes at 320px
     await page.getByTestId('compare-plans-button').click();
     await expect(page.getByTestId('after-confirmed-units')).toContainText('30 units');
+    await expectZeroAxeViolations(page, 'mobile-390-verification-post-compare');
 
+    await page.setViewportSize({ width: 320, height: 640 });
     for (const route of ['forecasts', 'inventory', 'transfers', 'procurement', 'comparison'] as const) {
       await menuBtn.click();
       await page.getByTestId(`mobile-nav-${route}`).click();
       await expect(page.getByTestId(`page-${route}`)).toBeVisible();
-      await expectNoHorizontalOverflow(page, `mobile-390-${route}`);
+      await expectNoHorizontalOverflow(page, `mobile-320-${route}`);
     }
   });
 
-  test('supports keyboard-only navigation, verification calculation, and visible focus', async ({
+  test('supports keyboard-only navigation, live announcements, and visible focus', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 900 });
@@ -119,7 +136,6 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/390) & E3 Perf
     await expect(skipLink).toBeFocused();
     await expectVisibleFocusStyle(skipLink, 'skip link');
 
-    // Tab to wordmark, scenario select, reset button
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(scenarioSelect).toBeFocused();
@@ -147,6 +163,9 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/390) & E3 Perf
 
     await expect(page.getByTestId('after-confirmed-units')).toContainText('17 units');
     await expect(page.getByTestId('after-unmet-units')).toContainText('13 units');
+    await expect(page.getByTestId('status-announcement')).toContainText(
+      'Recalculated plan with simulated count 50 units at hour 4',
+    );
   });
 
   test('E3 cold-cache local usability timing is <= 2000 ms median across 5 fresh contexts', async ({

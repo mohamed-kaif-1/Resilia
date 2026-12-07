@@ -110,7 +110,9 @@ export function AppShell({
   const simPopoverId = useId();
   const simContainerRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const mainWorkspaceRef = useRef<HTMLElement>(null);
 
   const goldenOptions = scenarios.filter((item) => item.group === 'Golden Cases');
   const benchmarkOptions = scenarios.filter((item) => item.group === 'Paired Benchmark Suite');
@@ -137,6 +139,13 @@ export function AppShell({
     };
   }, [simInfoOpen]);
 
+  const closeDrawerToMenu = () => {
+    setDrawerOpen(false);
+    requestAnimationFrame(() => {
+      menuButtonRef.current?.focus();
+    });
+  };
+
   useEffect(() => {
     if (!drawerOpen) {
       return;
@@ -145,7 +154,30 @@ export function AppShell({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setDrawerOpen(false);
-        menuButtonRef.current?.focus();
+        requestAnimationFrame(() => {
+          menuButtonRef.current?.focus();
+        });
+        return;
+      }
+      if (event.key === 'Tab' && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) {
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !drawerRef.current.contains(active))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (active === last || !drawerRef.current.contains(active))) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -154,12 +186,17 @@ export function AppShell({
     };
   }, [drawerOpen]);
 
-  const handleNavClick = (routeId: AppRouteId) => {
+  const handleNavClick = (routeId: AppRouteId, fromDrawer = false) => {
     onNavigate(routeId);
     setDrawerOpen(false);
+    if (fromDrawer) {
+      requestAnimationFrame(() => {
+        mainWorkspaceRef.current?.focus();
+      });
+    }
   };
 
-  const renderNavLinks = (idPrefix: string) => (
+  const renderNavLinks = (idPrefix: string, fromDrawer = false) => (
     <ul className="nav-list">
       {APP_ROUTES.map((item) => {
         const isCurrent = item.id === currentRoute;
@@ -179,7 +216,7 @@ export function AppShell({
                   event.button === 0
                 ) {
                   event.preventDefault();
-                  handleNavClick(item.id);
+                  handleNavClick(item.id, fromDrawer);
                 }
               }}
             >
@@ -194,11 +231,11 @@ export function AppShell({
 
   return (
     <div className="app-frame">
-      <a href="#main-workspace" className="skip-link">
+      <a href="#main-workspace" className="skip-link" inert={drawerOpen}>
         Skip to main content
       </a>
 
-      <header className="top-bar">
+      <header className="top-bar" inert={drawerOpen}>
         <div className="top-bar-left">
           <button
             ref={menuButtonRef}
@@ -314,7 +351,7 @@ export function AppShell({
       </header>
 
       <div className="workspace-body">
-        <aside className="sidebar-desktop" aria-label="Primary navigation">
+        <aside className="sidebar-desktop" aria-label="Primary navigation" inert={drawerOpen}>
           <nav aria-label="Pages">{renderNavLinks('nav')}</nav>
           <div className="sidebar-footer tabular-nums">
             <p className="sidebar-meta-line">Origin h{asOfHour} · {horizonHours}h window</p>
@@ -323,8 +360,9 @@ export function AppShell({
         </aside>
 
         {drawerOpen && (
-          <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)}>
+          <div className="drawer-backdrop" onClick={closeDrawerToMenu}>
             <div
+              ref={drawerRef}
               id="mobile-nav-drawer"
               className="mobile-drawer"
               role="dialog"
@@ -340,15 +378,12 @@ export function AppShell({
                   className="btn btn-subtle"
                   aria-label="Close navigation menu"
                   data-testid="mobile-drawer-close"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    menuButtonRef.current?.focus();
-                  }}
+                  onClick={closeDrawerToMenu}
                 >
                   Close
                 </button>
               </div>
-              <nav aria-label="Mobile pages">{renderNavLinks('mobile-nav')}</nav>
+              <nav aria-label="Mobile pages">{renderNavLinks('mobile-nav', true)}</nav>
               <div className="sidebar-footer tabular-nums">
                 <p className="sidebar-meta-line">Origin h{asOfHour} · {horizonHours}h window</p>
                 <p className="sidebar-meta-line">Dispatch cutoff h{dispatchCutoffHour}</p>
@@ -357,7 +392,13 @@ export function AppShell({
           </div>
         )}
 
-        <main id="main-workspace" className="main-content" tabIndex={-1}>
+        <main
+          ref={mainWorkspaceRef}
+          id="main-workspace"
+          className="main-content"
+          tabIndex={-1}
+          inert={drawerOpen}
+        >
           <div className="sr-only" role="status" aria-live="polite" data-testid="status-announcement">
             {statusAnnouncement}
           </div>
