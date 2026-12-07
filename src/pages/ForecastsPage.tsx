@@ -149,7 +149,7 @@ export function ForecastsPage() {
   }
 
   const chartAriaLabel = activePair
-    ? `Stock and demand trajectory for ${activeFacilityLabel}, ${activeMedicineLabel}. Origin hour ${scenario.asOfHour}, horizon ${scenario.horizonHours} hours, values in units. ${
+    ? `Stock and demand trajectory for ${activeFacilityLabel}, ${activeMedicineLabel}. Origin hour 0, current hour ${scenario.asOfHour}, horizon ${scenario.horizonHours} hours, values in units. ${
         activePair.firstShortageHour === null
           ? 'No shortage projected within horizon.'
           : `Shortage projected from hour ${activePair.firstShortageHour}, bridge need ${activePair.bridgeDemandUnits} units.`
@@ -162,8 +162,8 @@ export function ForecastsPage() {
         <div>
           <h1 className="page-title">Stock forecast</h1>
           <p className="page-context" data-testid="forecast-pair-context">
-            {activeFacilityLabel} · {activeMedicineLabel} · Origin h{scenario.asOfHour} (
-            {scenario.horizonHours}h window)
+            {activeFacilityLabel} · {activeMedicineLabel} · Origin h0 · Current hour h
+            {scenario.asOfHour} ({scenario.horizonHours}h window)
           </p>
         </div>
 

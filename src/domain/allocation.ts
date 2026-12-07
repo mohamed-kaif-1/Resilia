@@ -43,6 +43,7 @@ export interface AllocationInput {
   readonly extraConfirmedLotId?: string;
   readonly lotOverride?: { readonly lotIdx: number; readonly lot: ObservedLot };
   readonly onlyCandidateLotIdx?: number;
+  readonly minDispatchHourByLotId?: ReadonlyMap<string, number>;
 }
 
 export interface TransferProposal {
@@ -561,6 +562,7 @@ export function allocateTransfersWithContext(
     extraConfirmedLotId,
     lotOverride,
     onlyCandidateLotIdx,
+    minDispatchHourByLotId,
   } = input;
 
   const {
@@ -970,12 +972,15 @@ export function allocateTransfersWithContext(
                 observedTotalUnits: remLot + lot.committedUnits,
               };
 
+        const lotMinDispatchHour = minDispatchHourByLotId?.get(lot.lotId);
+        const lotDispatchHour =
+          lotMinDispatchHour !== undefined ? Math.max(dispatchHour, lotMinDispatchHour) : dispatchHour;
         const eligibility = evaluateTransferEligibility({
           donorLot: lotSnapshot,
           route,
           recipientFacility,
           medicine,
-          dispatchHour,
+          dispatchHour: lotDispatchHour,
           needByHour: req.needByHour,
           remainingRouteCapacity: remRouteCap,
         });
@@ -1053,7 +1058,7 @@ export function allocateTransfersWithContext(
           toFacilityId: req.facilityId,
           medicineId: req.medicineId,
           routeId: route!.routeId,
-          dispatchHour,
+          dispatchHour: lotDispatchHour,
           arrivalHour: eligibility.arrivalHour!,
           quantityUnits: qty,
           expiryHour: lot.expiryHour,

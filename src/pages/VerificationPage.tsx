@@ -48,10 +48,12 @@ export function VerificationPage() {
   const preAlloc = preRevealState.activeAllocation;
   const postAlloc = dashboardState.activeAllocation;
 
+  const cutoffAlreadyPassed = scenario.asOfHour > dispatchCutoffHour;
   const parsedHour = Number(hourInputText.trim());
   const hourValidNumber =
     hourError === null && hourInputText.trim().length > 0 && Number.isFinite(parsedHour);
-  const draftTimingTimely = hourValidNumber && parsedHour <= dispatchCutoffHour;
+  const draftTimingTimely =
+    hourValidNumber && !cutoffAlreadyPassed && parsedHour <= dispatchCutoffHour;
 
   const allocatedDelta = postAlloc.totalAllocatedUnits - preAlloc.totalAllocatedUnits;
   const unmetDelta = postAlloc.totalRemainingUnmetUnits - preAlloc.totalRemainingUnmetUnits;
@@ -66,6 +68,9 @@ export function VerificationPage() {
     const outcomes = verification.revealedCountOutcomes;
     const lateOutcome = outcomes.find((o) => !o.timely);
     if (lateOutcome) {
+      if (cutoffAlreadyPassed) {
+        return `Current hour h${scenario.asOfHour} is already past the h${dispatchCutoffHour} dispatch cutoff, so Donor ${lookup.facilityName(lateOutcome.donorFacilityId)} stock could not be dispatched in time.`;
+      }
       return `Confirmation arrived at h${lateOutcome.revealedAtHour}, after the h${dispatchCutoffHour} dispatch cutoff. Donor ${lookup.facilityName(lateOutcome.donorFacilityId)} stock could not be dispatched in time, so confirmed fallback transfers remain active.`;
     }
     if (allocatedDelta > 0) {
@@ -121,9 +126,11 @@ export function VerificationPage() {
           >
             {hourError !== null
               ? 'Invalid arrival hour'
-              : draftTimingTimely
-                ? `Timely (h${parsedHour} ≤ h${dispatchCutoffHour} cutoff)`
-                : `After cutoff (h${parsedHour} > h${dispatchCutoffHour})`}
+              : cutoffAlreadyPassed
+                ? `Dispatch cutoff passed (now h${scenario.asOfHour} > h${dispatchCutoffHour})`
+                : draftTimingTimely
+                  ? `Timely (h${parsedHour} ≤ h${dispatchCutoffHour} cutoff)`
+                  : `After cutoff (h${parsedHour} > h${dispatchCutoffHour})`}
           </span>
         </div>
       </header>

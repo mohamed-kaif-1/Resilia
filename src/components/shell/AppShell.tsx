@@ -342,7 +342,8 @@ export function AppShell({
                   are connected.
                 </p>
                 <p className="sim-popover-meta tabular-nums">
-                  Origin h{asOfHour} · Horizon {horizonHours}h · Dispatch cutoff h{dispatchCutoffHour}
+                  Origin h0 · Current hour h{asOfHour} · Horizon {horizonHours}h · Dispatch cutoff h
+                  {dispatchCutoffHour}
                 </p>
               </div>
             )}
@@ -354,7 +355,9 @@ export function AppShell({
         <aside className="sidebar-desktop" aria-label="Primary navigation" inert={drawerOpen}>
           <nav aria-label="Pages">{renderNavLinks('nav')}</nav>
           <div className="sidebar-footer tabular-nums">
-            <p className="sidebar-meta-line">Origin h{asOfHour} · {horizonHours}h window</p>
+            <p className="sidebar-meta-line">
+              Origin h0 · Now h{asOfHour} ({horizonHours}h)
+            </p>
             <p className="sidebar-meta-line">Dispatch cutoff h{dispatchCutoffHour}</p>
           </div>
         </aside>

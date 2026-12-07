@@ -24,9 +24,10 @@ export function OverviewPage() {
   const primary = derivePrimaryShortageCase(dashboardState, selectedPairKey);
   const shortagePairs = baseline.byFacilityMedicine.filter((p) => p.firstShortageHour !== null);
   const dispatchCutoffHour = scenario.dispatchCutoffHour ?? scenario.horizonHours;
+  const cutoffPassed = scenario.asOfHour > dispatchCutoffHour;
 
   // Determine the single clearest next action from actual engine state
-  const topCheck = verification.rankedChecks[0] ?? null;
+  const topCheck = cutoffPassed ? null : (verification.rankedChecks[0] ?? null);
   let nextActionText: string;
   let nextActionLabel: string;
   let onNextAction: () => void;
@@ -35,6 +36,10 @@ export function OverviewPage() {
     nextActionText = `No shortage is projected within the ${scenario.horizonHours}-hour window. Review forecast assumptions or compare policy runs.`;
     nextActionLabel = 'Compare policy outcomes';
     onNextAction = () => navigate('comparison');
+  } else if (cutoffPassed) {
+    nextActionText = `Current hour h${scenario.asOfHour} is past the h${dispatchCutoffHour} dispatch cutoff. Review procurement timing and fallback inventory options.`;
+    nextActionLabel = 'Review procurement timing';
+    onNextAction = () => navigate('procurement');
   } else if (topCheck && !hasCalculated) {
     nextActionText = `Verify ${lookup.facilityName(topCheck.donorFacilityId)} stock (${topCheck.lotId}) before hour ${topCheck.dispatchCutoffHour} — confirmation could shift allocation by ${topCheck.decisionSwingUnits} units.`;
     nextActionLabel = 'Review stock count';

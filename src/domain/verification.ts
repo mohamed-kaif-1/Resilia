@@ -176,7 +176,7 @@ function checkArrivalFeasibilityAfterConfirmation(
     }
   }
 
-  if (confirmationHour > dispatchCutoffHour) {
+  if (postCheckDispatchHour > dispatchCutoffHour) {
     return {
       timely: false,
       hasAvailableRoute: anyRouteExists,
@@ -525,6 +525,7 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
     readonly lot: ObservedLot;
     readonly reveal: RevealedLotCount;
   }> = [];
+  const revealedDispatchHours = new Map<string, number>();
   const revealedCountOutcomes: RevealedCountOutcome[] = [];
 
   const updatedLots = observedLots.map((lot) => {
@@ -568,6 +569,7 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
     finalConfirmedSet.add(lot.lotId);
     finalExcludedSet.delete(lot.lotId);
     timelyReveals.push({ lot, reveal });
+    revealedDispatchHours.set(lot.lotId, reveal.revealedAtHour);
     return {
       ...lot,
       observedTotalUnits: reveal.revealedTotalUnits,
@@ -589,6 +591,7 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
       defaultProtectionWindowHours,
       confirmedLotIds: finalConfirmedSet,
       excludedLotIds: finalExcludedSet,
+      minDispatchHourByLotId: revealedDispatchHours,
     },
     baseContext,
     true,

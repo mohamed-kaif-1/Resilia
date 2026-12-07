@@ -31,7 +31,7 @@ export function createGoldenScenario(caseId: GoldenCaseId = 'confirmed_surplus')
     label: `Golden Verify Before Transfer — ${goldenCase.label}`,
     source: GOLDEN_VERIFY_BEFORE_TRANSFER.sourceLabel,
     originIsoUtc: '2026-12-06T00:00:00Z',
-    asOfHour: 24,
+    asOfHour: 0,
     horizonHours: 72,
     dispatchCutoffHour: common.dispatch_cutoff_hour,
     staleThresholdHours: 12,
@@ -56,7 +56,7 @@ export function createGoldenScenario(caseId: GoldenCaseId = 'confirmed_surplus')
         medicineId: 'X',
         observedTotalUnits: 102,
         committedUnits: 0,
-        countTimestampHour: 24,
+        countTimestampHour: 0,
         expiryHour: 240,
       },
       {
@@ -78,13 +78,13 @@ export function createGoldenScenario(caseId: GoldenCaseId = 'confirmed_surplus')
         medicineId: 'X',
         observedTotalUnits: common.alternate_available_units,
         committedUnits: 0,
-        countTimestampHour: 24,
+        countTimestampHour: 0,
         expiryHour: 240,
         minimumRetainedUnits: 0,
       },
     ],
     worldTruth: [
-      { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+      { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
       {
         lotId: 'LOT-B1',
         physicalTotalUnits: goldenCase.physical_eligible_units,
@@ -159,7 +159,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
       label: 'Accurate Fresh Ledger Stock',
       source: 'Synthetic Benchmark Suite (Simulated)',
       originIsoUtc: '2026-12-06T00:00:00Z',
-      asOfHour: 24,
+      asOfHour: 0,
       horizonHours: 72,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
@@ -171,11 +171,11 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         { medicineId: 'X', name: 'Amoxicillin', storageType: 'ambient', minShelfLifeAfterArrivalHours: 12 },
       ],
       observedLots: [
-        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
-        { lotId: 'LOT-B1', facilityId: 'B', medicineId: 'X', observedTotalUnits: 80, committedUnits: 0, countTimestampHour: 24, expiryHour: 240, minimumRetainedUnits: 45 },
+        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
+        { lotId: 'LOT-B1', facilityId: 'B', medicineId: 'X', observedTotalUnits: 80, committedUnits: 0, countTimestampHour: 0, expiryHour: 240, minimumRetainedUnits: 45 },
       ],
       worldTruth: [
-        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
         { lotId: 'LOT-B1', physicalTotalUnits: 80, countRevealedHour: 4 },
       ],
       routes: [
@@ -209,7 +209,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
       label: 'Stale Undercount (55 Ledger vs 95 Physical)',
       source: 'Synthetic Benchmark Suite (Simulated)',
       originIsoUtc: '2026-12-06T00:00:00Z',
-      asOfHour: 24,
+      asOfHour: 0,
       horizonHours: 72,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
@@ -221,7 +221,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         { medicineId: 'X', name: 'Amoxicillin', storageType: 'ambient', minShelfLifeAfterArrivalHours: 12 },
       ],
       observedLots: [
-        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
+        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
         {
           lotId: 'LOT-B1',
           facilityId: 'B',
@@ -237,7 +237,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         },
       ],
       worldTruth: [
-        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
         { lotId: 'LOT-B1', physicalTotalUnits: 95, countRevealedHour: 4 },
       ],
       routes: [
@@ -260,7 +260,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
       label: 'No Feasible Donor (Exhausted Reserves & Commitments)',
       source: 'Synthetic Benchmark Suite (Simulated)',
       originIsoUtc: '2026-12-06T00:00:00Z',
-      asOfHour: 24,
+      asOfHour: 0,
       horizonHours: 72,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
@@ -273,12 +273,12 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         { medicineId: 'X', name: 'Amoxicillin', storageType: 'ambient', minShelfLifeAfterArrivalHours: 12 },
       ],
       observedLots: [
-        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
-        { lotId: 'LOT-B1', facilityId: 'B', medicineId: 'X', observedTotalUnits: 45, committedUnits: 0, countTimestampHour: 24, expiryHour: 240, minimumRetainedUnits: 45 },
-        { lotId: 'LOT-C1', facilityId: 'C', medicineId: 'X', observedTotalUnits: 15, committedUnits: 15, countTimestampHour: 24, expiryHour: 240 },
+        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
+        { lotId: 'LOT-B1', facilityId: 'B', medicineId: 'X', observedTotalUnits: 45, committedUnits: 0, countTimestampHour: 0, expiryHour: 240, minimumRetainedUnits: 45 },
+        { lotId: 'LOT-C1', facilityId: 'C', medicineId: 'X', observedTotalUnits: 15, committedUnits: 15, countTimestampHour: 0, expiryHour: 240 },
       ],
       worldTruth: [
-        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
         { lotId: 'LOT-B1', physicalTotalUnits: 45, countRevealedHour: 4 },
         { lotId: 'LOT-C1', physicalTotalUnits: 15, countRevealedHour: 4 },
       ],
@@ -341,7 +341,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
       label: 'Primary Route Outage with Fallback Reroute',
       source: 'Synthetic Benchmark Suite (Simulated)',
       originIsoUtc: '2026-12-06T00:00:00Z',
-      asOfHour: 24,
+      asOfHour: 0,
       horizonHours: 72,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
@@ -354,12 +354,12 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         { medicineId: 'X', name: 'Amoxicillin', storageType: 'ambient', minShelfLifeAfterArrivalHours: 12 },
       ],
       observedLots: [
-        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
-        { lotId: 'LOT-B1', facilityId: 'B', medicineId: 'X', observedTotalUnits: 90, committedUnits: 0, countTimestampHour: 24, expiryHour: 240, minimumRetainedUnits: 45 },
-        { lotId: 'LOT-C1', facilityId: 'C', medicineId: 'X', observedTotalUnits: 12, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
+        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
+        { lotId: 'LOT-B1', facilityId: 'B', medicineId: 'X', observedTotalUnits: 90, committedUnits: 0, countTimestampHour: 0, expiryHour: 240, minimumRetainedUnits: 45 },
+        { lotId: 'LOT-C1', facilityId: 'C', medicineId: 'X', observedTotalUnits: 12, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
       ],
       worldTruth: [
-        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
         { lotId: 'LOT-B1', physicalTotalUnits: 90, countRevealedHour: 4 },
         { lotId: 'LOT-C1', physicalTotalUnits: 12, countRevealedHour: 4 },
       ],
@@ -472,7 +472,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
       label: 'Stale Count with Zero Decision Swing',
       source: 'Synthetic Benchmark Suite (Simulated)',
       originIsoUtc: '2026-12-06T00:00:00Z',
-      asOfHour: 24,
+      asOfHour: 0,
       horizonHours: 72,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
@@ -484,7 +484,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         { medicineId: 'X', name: 'Amoxicillin', storageType: 'ambient', minShelfLifeAfterArrivalHours: 12 },
       ],
       observedLots: [
-        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
+        { lotId: 'LOT-A1', facilityId: 'A', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
         {
           lotId: 'LOT-B1',
           facilityId: 'B',
@@ -500,7 +500,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         },
       ],
       worldTruth: [
-        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
         { lotId: 'LOT-B1', physicalTotalUnits: 190, countRevealedHour: 4 },
       ],
       routes: [
@@ -523,7 +523,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
       label: 'Verification Delay Misses Dispatch Cutoff',
       source: 'Synthetic Benchmark Suite (Simulated)',
       originIsoUtc: '2026-12-06T00:00:00Z',
-      asOfHour: 24,
+      asOfHour: 0,
       horizonHours: 72,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
@@ -536,7 +536,7 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
         { medicineId: 'X', name: 'Amoxicillin', storageType: 'ambient', minShelfLifeAfterArrivalHours: 12 },
       ],
       observedLots: [
-        { facilityId: 'A', lotId: 'LOT-A1', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 24, expiryHour: 240 },
+        { facilityId: 'A', lotId: 'LOT-A1', medicineId: 'X', observedTotalUnits: 102, committedUnits: 0, countTimestampHour: 0, expiryHour: 240 },
         {
           lotId: 'LOT-B1',
           facilityId: 'B',
@@ -556,13 +556,13 @@ export const PAIRED_BENCHMARK_SCENARIOS: readonly PairedScenarioDefinition[] = [
           medicineId: 'X',
           observedTotalUnits: 12,
           committedUnits: 0,
-          countTimestampHour: 24,
+          countTimestampHour: 0,
           expiryHour: 240,
           minimumRetainedUnits: 0,
         },
       ],
       worldTruth: [
-        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 24 },
+        { lotId: 'LOT-A1', physicalTotalUnits: 102, countRevealedHour: 0 },
         { lotId: 'LOT-B1', physicalTotalUnits: 80, countRevealedHour: 14 },
         { lotId: 'LOT-C1', physicalTotalUnits: 12, countRevealedHour: 14 },
       ],

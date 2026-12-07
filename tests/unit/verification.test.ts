@@ -59,7 +59,7 @@ const goldenLots: ObservedLot[] = [
     medicineId: 'X',
     observedTotalUnits: GOLDEN_VERIFY_BEFORE_TRANSFER.common.alternate_available_units,
     committedUnits: 0,
-    countTimestampHour: 24,
+    countTimestampHour: 0,
     expiryHour: 240,
     minimumRetainedUnits: 0,
   },
@@ -80,7 +80,7 @@ describe('Verify Before Transfer planning & ranking', () => {
 
     // Pre-reveal: B held pending check (0), C independently reserved (12), residual gap = 18
     const preReveal = planWithVerification({
-      asOfHour: 24,
+      asOfHour: 0,
       dispatchCutoffHour: common.dispatch_cutoff_hour,
       staleThresholdHours: 12,
       defaultConfirmationHour: 4,
@@ -95,7 +95,6 @@ describe('Verify Before Transfer planning & ranking', () => {
           medicineId: common.medicine,
           needByHour: common.first_shortage_hour,
           unmetUnits: common.required_bridge_units,
-          dispatchHour: 0,
         },
       ],
     });
@@ -106,6 +105,8 @@ describe('Verify Before Transfer planning & ranking', () => {
     expect(preReveal.rankedChecks[0]?.decisionSwingUnits).toBe(30);
     expect(sumFromFacility(preReveal.preRevealAllocation.proposals, 'B')).toBe(0);
     expect(sumFromFacility(preReveal.preRevealAllocation.proposals, 'C')).toBe(12);
+    expect(preReveal.preRevealAllocation.proposals[0]?.dispatchHour).toBe(0);
+    expect(preReveal.preRevealAllocation.proposals[0]?.arrivalHour).toBe(8);
     expect(preReveal.preRevealAllocation.totalRemainingUnmetUnits).toBe(18);
     expect(preReveal.reasons.some((r) => r.code === 'STALE_COUNT')).toBe(true);
     expect(preReveal.reasons.some((r) => r.code === 'CONFIRMED_FALLBACK')).toBe(true);
@@ -113,7 +114,7 @@ describe('Verify Before Transfer planning & ranking', () => {
     // All 3 golden branches
     for (const goldenCase of GOLDEN_VERIFY_BEFORE_TRANSFER.cases) {
       const result = planWithVerification({
-        asOfHour: 24,
+        asOfHour: 0,
         dispatchCutoffHour: common.dispatch_cutoff_hour,
         staleThresholdHours: 12,
         defaultConfirmationHour: 4,
@@ -128,7 +129,6 @@ describe('Verify Before Transfer planning & ranking', () => {
             medicineId: common.medicine,
             needByHour: common.first_shortage_hour,
             unmetUnits: common.required_bridge_units,
-            dispatchHour: 0,
           },
         ],
         revealedCounts: [
@@ -152,8 +152,40 @@ describe('Verify Before Transfer planning & ranking', () => {
         expect(result.reasons.some((r) => r.code === 'CHECK_TOO_LATE')).toBe(true);
       } else {
         expect(result.reasons.some((r) => r.code === 'VERIFICATION_CHANGED_PLAN')).toBe(true);
+        const bProposal = result.finalAllocation.proposals.find((p) => p.fromFacilityId === 'B')!;
+        expect(bProposal.dispatchHour).toBe(goldenCase.count_revealed_hour);
+        expect(bProposal.arrivalHour).toBe(goldenCase.count_revealed_hour + common.travel_hours);
       }
     }
+  });
+
+  it('rejects verification checks when current decision hour asOfHour has already passed dispatchCutoffHour', () => {
+    const result = planWithVerification({
+      asOfHour: 24,
+      dispatchCutoffHour: 12,
+      staleThresholdHours: 12,
+      defaultConfirmationHour: 4,
+      facilities: goldenFacilities,
+      medicines: goldenMedicines,
+      observedLots: goldenLots,
+      routes: goldenRoutes,
+      requests: [
+        {
+          requestId: 'REQ-A',
+          facilityId: 'A',
+          medicineId: 'X',
+          needByHour: 36,
+          unmetUnits: 30,
+        },
+      ],
+      revealedCounts: [{ lotId: 'LOT-B1', revealedTotalUnits: 80, revealedAtHour: 4 }],
+    });
+
+    expect(result.rankedChecks).toEqual([]);
+    expect(result.excludedChecks.some((e) => e.reason.code === 'CHECK_TOO_LATE')).toBe(true);
+    expect(result.reasons.some((r) => r.code === 'CHECK_TOO_LATE')).toBe(true);
+    expect(result.revealedCountOutcomes[0]?.timely).toBe(false);
+    expect(sumFromFacility(result.finalAllocation.proposals, 'B')).toBe(0);
   });
 
   it('unlocks extra surplus on stale undercount and skips irrelevant lots in revealedCounts', () => {
@@ -164,17 +196,17 @@ describe('Verify Before Transfer planning & ranking', () => {
         medicineId: 'X',
         observedTotalUnits: 55, // default plausible [27, 69]
         committedUnits: 0,
-        countTimestampHour: 0, // stale vs asOfHour 24 with staleThresholdHours 12
+        countTimestampHour: 0, // stale vs asOfHour 12 with staleThresholdHours 12
         expiryHour: 200,
         minimumRetainedUnits: 45,
       },
     ];
 
     const result = planWithVerification({
-      asOfHour: 24,
+      asOfHour: 12,
       dispatchCutoffHour: 12,
       staleThresholdHours: 12,
-      defaultConfirmationHour: 4,
+      defaultConfirmationHour: 12,
       facilities: goldenFacilities,
       medicines: goldenMedicines,
       observedLots: lots,

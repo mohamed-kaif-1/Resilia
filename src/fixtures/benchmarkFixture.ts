@@ -33,7 +33,7 @@ export const BENCHMARK_CONFIG = {
   horizonDays: 14,
   horizonHours: 336,
   historyDays: 28,
-  asOfHour: 24,
+  asOfHour: 0,
   dispatchCutoffHour: 12,
   staleThresholdHours: 12,
   seed: 20261206,
