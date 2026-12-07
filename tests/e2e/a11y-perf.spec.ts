@@ -29,7 +29,27 @@ const ALL_ROUTES = [
   'comparison',
 ] as const;
 
+// Route changes start 140 ms CSS transitions on the navigation links. axe derives colour
+// contrast from the computed styles it samples, so auditing mid-fade measured an interpolated
+// foreground/background pair (e.g. #cfcecd on #896954 = 3.17:1) that never exists once the
+// page has settled (white on #6b442b = 7.9:1). Slower hosts reached axe inside that window.
+// Wait for fonts and every running transition/animation to finish before analysing.
+async function waitForSettledRendering(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const nextFrame = () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await nextFrame();
+    await Promise.race([
+      Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+    ]);
+    await nextFrame();
+  });
+}
+
 async function expectZeroAxeViolations(page: Page, contextLabel: string) {
+  await waitForSettledRendering(page);
   const results = await new AxeBuilder({ page }).analyze();
   expect(
     results.violations,
