@@ -56,7 +56,7 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
   for (const vp of [
     { width: 1366, height: 900, label: 'desktop-1366' },
     { width: 768, height: 1024, label: 'tablet-768' },
-    { width: 640, height: 450, label: 'zoom-200pct-640' },
+    { width: 640, height: 450, label: 'compact-640' },
     { width: 320, height: 640, label: 'reflow-320' },
   ]) {
     test(`passes zero axe violations and zero overflow across all 7 pages at ${vp.label}`, async ({

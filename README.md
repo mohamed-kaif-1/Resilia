@@ -10,7 +10,7 @@
 A nearby facility may list medicine surplus on paper, yet an outdated stock count can make a transfer recommendation unsafe—either depleting the donor’s own safety reserve or wasting dispatch hours on phantom inventory. **RESILIA** models multi-facility shortage triage in the browser and explores which physical stock checks can change a transfer decision before dispatch closes.
 
 - **Repository:** https://github.com/mohamed-kaif-1/Resilia
-- **Live deployment:** Not yet configured (static SPA builds cleanly to `dist/` with hash routes; see [Deployment and Project Structure](#deployment-and-project-structure)).
+- **Live app:** https://resilia-health.vercel.app/
 - **Project context:** Synthetic-data decision-support prototype built for **PromptWars × Technical Community University on Hack2skill**. It uses **zero API keys, zero external AI services, and zero live clinical, warehouse, or purchasing connections**.
 
 ---
@@ -75,7 +75,7 @@ flowchart LR
 
 ## Run Locally
 
-**Prerequisites:** Node.js `>= 22` (verified on `v25.8.2`) and `npm` (`11.11.1`). No environment variables, `.env` files, API keys, or external services are required.
+**Prerequisites:** Node.js `>= 22` (verified on `v25.8.2`, where `vitest@5.1.2` emits a harmless `EBADENGINE` notice) and `npm` (`11.11.1`). No environment variables, `.env` files, API keys, or external services are required.
 
 ```powershell
 # 1. Install exact lockfile dependencies
@@ -111,11 +111,11 @@ Every command below is reproducible via `package.json`:
 | --- | --- | --- |
 | `npm run typecheck` | Strict TS checking (`tsconfig.json` & `tsconfig.node.json`) | Passed (`0` errors) |
 | `npm run lint` | ESLint across all `.ts` / `.tsx` sources and scripts | Passed (`0` errors, `0` warnings) |
-| `npm run test:coverage` | Vitest unit/invariant/UI-state suite + V8 coverage thresholds | Passed across **14 test files**; **100% lines & branches** verified on the 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `95.28%` stmts / `87.45%` branches across all `src/domain/*.ts` |
-| `npm run build` | Production static compilation (`vite build`) | Passed (`dist/assets/*.js` `108.80 KiB` gzip) |
+| `npm run test:coverage` | Vitest unit/invariant/UI-state suite + V8 coverage thresholds | Passed across **14 test files** (`69` tests); **100% lines & branches** verified on the 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `95.28%` stmts / `87.45%` branches across all `src/domain/*.ts` |
+| `npm run build` | Production static compilation (`vite build`) | Passed (`dist/assets/index-*.js` `108.80 KiB` gzip) |
 | `npm run check:bundle` | Initial asset gzip audit (`<= 500 KiB` budget) | Passed (`108.80 KiB <= 500 KiB`) |
-| `npm run bench` | `E1`/`E2` synthetic 20×10×14d benchmark (`384` lots, `44` routes) | Passed (`E2` cold `266.567 ms`, `conserved=true`; `E1` 30-run warmed `p95 = 158.373 ms <= 250 ms`) |
-| `npm run test:e2e` | Playwright Chromium workflow, branding, responsive overflow & `@axe-core/playwright` | Passed (`0` axe violations across 7 pages × `1366`/`768`/`640`/`320` viewports, `0` console/page errors, mobile focus trap verified, `E3` cold-cache median `277.32 ms <= 2000 ms`) |
+| `npm run bench` | `E1`/`E2` synthetic 20×10×14d benchmark (`384` lots, `44` routes) | Passed (`E2` cold `295.327 ms`, `conserved=true`; `E1` 30-run warmed `p95 = 128.878 ms <= 250 ms`) |
+| `npm run test:e2e` | Playwright Chromium workflow, branding, responsive overflow & `@axe-core/playwright` | Passed (**11 tests**, `0` axe violations across 7 pages × `1366`/`768`/`640`/`320` viewports, `0` console/page errors, mobile focus trap verified, `E3` cold-cache median `290.56 ms <= 2000 ms`) |
 | `npm run verify` | Runs the complete pipeline sequentially | Exited `0` |
 
 ### Paired Benchmark Observations (Synthetic 10-Scenario Suite)
@@ -142,13 +142,12 @@ Automated tests and `@axe-core/playwright` scans verify specific assertions and 
 
 ## Deployment and Project Structure
 
-RESILIA compiles to a static client-side bundle in `dist/` and uses hash routing (`#/overview` through `#/comparison`), so deep links and direct browser refreshes work cleanly on any static host without custom rewrite rules. Because `vite.config.ts` uses default root `'/'` and no production domain is hosted yet:
-- If deployed at a subpath, set `base` in [vite.config.ts](vite.config.ts).
-- Once a production domain is assigned, add `<meta property="og:url" ...>` and qualify `og:image` / `twitter:image` (`public/brand/resilia-og-preview.png`) in [index.html](index.html) with the full HTTPS origin URL for social crawlers.
+RESILIA compiles to a static client-side bundle in `dist/` and deploys cleanly to Vercel (`https://resilia-health.vercel.app/`), configured via [vercel.json](vercel.json) with strict security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Content-Security-Policy`) and using hash routing (`#/overview` through `#/comparison`) so direct browser refreshes work without server rewrite rules.
 
 ```text
 .
 ├── index.html                  # Document metadata, favicons, OG/Twitter tags
+├── vercel.json                 # Defensive HTTP security headers for static hosting
 ├── public/
 │   ├── favicon.ico             # 16x16 + 32x32 RESILIA symbol favicon
 │   ├── favicon-32x32.png

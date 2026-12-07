@@ -1,7 +1,7 @@
 # RESILIA — Verification & Adjudication Evidence
 
-**UI Redesign Status:** Seven-page Warm Ivory interface (`Overview`, `Forecasts`, `Inventory`, `Verification`, `Transfers`, `Procurement`, `Policy Comparison`) connected to the unchanged pure TypeScript domain engine (`src/domain/*.ts`).  
-**Release Status:** `LOCAL CANDIDATE` (remote push and GitHub public single-branch checks remain pending user push to `https://github.com/mohamed-kaif-1/Resilia.git`).
+**UI Redesign Status:** Seven-page Warm Ivory interface (`Overview`, `Forecasts`, `Inventory`, `Verification`, `Transfers`, `Procurement`, `Policy Comparison`) connected to the pure TypeScript domain engine (`src/domain/*.ts`), integrated with RESILIA brand assets and `vercel.json` HTTP security headers.  
+**Release Status:** Deployed live at `https://resilia-health.vercel.app/` from public GitHub `main` (`https://github.com/mohamed-kaif-1/Resilia.git`).
 
 ---
 
@@ -38,19 +38,19 @@
 ### Build, Typecheck, Lint & Coverage (`npm run verify`)
 - `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`): 0 errors.
 - `npm run lint` (`eslint .`): 0 errors, 0 warnings.
-- `npm run test:coverage`: 14 test files passed, **66 / 66 tests passed**, 0 skipped/todo; 100% line and branch coverage across all 5 T1 critical modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`; `src/domain/*.ts` overall `95.47%` stmts, `87.94%` branches, `98.79%` funcs, `95.33%` lines).
-- `npm run build` & `npm run check:bundle`: 43 modules built; initial JS `107.82 KiB` gzip (`<= 500 KiB` budget), CSS `3.21 KiB` gzip.
-- `npm run bench`: E1 warmed `p95 = 128.302 ms <= 250 ms` on the 20-facility / 10-medicine / 336h / 3-policy fixture; E2 cold run, `deepStrictEqual` determinism, and `BOUND_EXCEEDED` checks passed.
+- `npm run test:coverage`: 14 test files passed, **69 / 69 tests passed**, 0 skipped/todo; 100% line and branch coverage across all 5 T1 critical modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`; `src/domain/*.ts` overall `95.28%` stmts, `87.45%` branches, `98.81%` funcs, `95.14%` lines).
+- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `108.80 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
+- `npm run bench`: E1 warmed `p95 = 128.878 ms <= 250 ms` on the 20-facility / 10-medicine / 336h / 3-policy fixture; E2 cold run (`295.327 ms`), `deepStrictEqual` determinism, and `BOUND_EXCEEDED` checks passed.
 
 ### Accessibility, Responsive Widths & End-to-End Browser Verification (`npm run test:e2e`)
-- **8 / 8** Playwright Chromium tests passed with zero uncaught `pageerror`s and zero `console.error`s:
-  - Cross-page state persistence, browser Back/Forward, direct hash-route loading, scenario switching, and Reset.
+- **11 / 11** Playwright Chromium tests passed with zero uncaught `pageerror`s and zero `console.error`s:
+  - Cross-page state persistence, browser Back/Forward, direct hash-route loading, scenario switching, Reset, brand asset loading, and `RESILIA home` keyboard navigation.
   - Before-and-after verification snapshot stability, live count/hour validation, and outdated-result flagging when editing inputs without recalculating.
   - Inventory search, empty states, batch details, and direct link from outdated stock to Verification.
-  - Expandable disclosures across Forecasts, Inventory, Transfers, Procurement, and Policy Comparison.
-  - `@axe-core/playwright` (`0` violations across **all severities**: minor, moderate, serious, critical) and zero horizontal overflow (`scrollWidth <= innerWidth`) across all 7 pages at **`1366x900`**, **`768x1024`**, **`640x450`** (200% zoom), **`390x844`**, and **`320x640`** (320px reflow).
+  - Expandable disclosures across Forecasts, Inventory, Transfers, Procurement, and Policy Comparison (including `Trade-off` classification).
+  - `@axe-core/playwright` (`0` violations across **all severities**: minor, moderate, serious, critical) and zero horizontal overflow (`scrollWidth <= innerWidth`) across all 7 pages at **`1366x900`**, **`768x1024`**, **`640x450`**, and **`320x640`** (reflow), plus `0px` horizontal overflow checked under `200%` CSS zoom (`style.zoom = 2` on `1280x800`).
   - Mobile navigation drawer Tab/Shift+Tab focus trap, background `inert`, `Escape` focus return, and keyboard-only navigation with visible `:focus-visible` outlines (`#25221E` on `#FAF8F3` = 14.92:1 contrast).
-  - `E3` cold-cache local usability median **`265.66 ms <= 2000 ms`** across 5 fresh browser contexts.
+  - `E3` cold-cache local usability median **`290.56 ms <= 2000 ms`** across 5 fresh browser contexts.
 
 ### Contrast Verification (WCAG 2.1)
 - `#25221E` on `#FAF8F3`: **14.92:1** (`#25221E` on `#F0EBE3`: **13.34:1**)
@@ -62,6 +62,6 @@
 
 ## 4. Security & Submission Hygiene
 
-- Zero external API calls, telemetry, secrets, or real patient data in `src/`.
+- Zero external API calls, telemetry, secrets, or real patient data in `src/`. `npm audit` and `npm audit --omit=dev` both reported 0 known vulnerabilities.
 - `resilia-kit/` and `RESILIA-Antigravity-Build-Kit.zip` remain excluded locally in `.git/info/exclude` and untracked in Git.
-- Remote checks (`origin` public visibility, single remote branch, and GitHub's reported repository size `< 10 MB`) remain pending user push.
+- Public repository verified on GitHub (`visibility: public`, `1` branch `main`, `< 1 MB` total tracked tree).
