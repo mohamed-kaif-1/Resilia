@@ -39,8 +39,8 @@
 ### Build, Typecheck, Lint & Coverage (`npm run verify`)
 - `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`): Passed (`0` errors).
 - `npm run lint` (`eslint .`): Passed (`0` errors, `0` warnings).
-- `npm run test:coverage`: Passed across **15 test files** (**85 / 85 tests passed**, 0 skipped/todo); **100% lines & branches** verified across all 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `src/domain/*.ts` overall `96.11%` stmts, `89.15%` branches, `98.82%` funcs, `96%` lines.
-- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `110.29 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
+- `npm run test:coverage`: Passed across **18 test files** (**100 / 100 tests passed**, 0 skipped/todo); **100% lines & branches** verified across all 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `src/domain/*.ts` overall `96.23%` stmts, `89.73%` branches, `99.41%` funcs, `96.12%` lines.
+- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `110.33 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
 - `npm run bench`: `E2` cold `461–860 ms` (`conserved=true`, `deepStrictEqual` determinism and bounds rejection checks passed); `E1` 30-run warmed `p95 = 185.9 ms` on the 20-facility / 10-medicine / 336h / 3-policy fixture, against baseline `0aa24a1` at `194.3 ms` on the same host in back-to-back runs, and `235.6 ms` during the full `npm run verify` pipeline under concurrent host load (gate `<= 250 ms`, pipeline exit `0`).
 - **Performance-regression claim withdrawn.** A previously reported "~9% median overhead" for the `Float64Array` change did not reproduce under drift-controlled measurement. Loading both branches into one process and alternating 120 paired iterations gave a median of `127.6 ms` (hardened) vs `123.0 ms` (baseline) — `3.8%` — while min-of-batch medians gave `103.1 ms` vs `108.7 ms`, i.e. the hardened branch `5.2%` **faster**, and the hardened branch won `53` of `120` pairs. The sign flip between estimators places the difference inside this machine's run-to-run noise rather than in added work.
 - **No new hot spot.** CPU profiling of both branches showed `runLedgerSimulation`, `allocateTransfersWithContext`, and `projectBaselineScenario` scaling by the same factor as host load, rather than a new function appearing in the profile. The single largest `p95` term is host contention on a shared desktop, not the algorithm.
@@ -56,6 +56,30 @@
   - Strict `vercel.json` CSP route-interception check across all 7 routes and interactive states with `0` violations and `0` console/page errors.
   - Mobile navigation drawer Tab/Shift+Tab focus trap, background `inert`, `Escape` focus return, and keyboard-only navigation with visible `:focus-visible` outlines (`#25221E` on `#FAF8F3` = 14.92:1 contrast).
   - `E3` cold-cache local usability median **`383.9–452.0 ms <= 2000 ms`** (host-load dependent; measured across runs on this host).
+
+### Advanced Engineering Audit (static analysis, mutation, property testing)
+
+Tooling was installed in an isolated, git-excluded directory so it never became a project dependency or shipping artifact. Availability on this host is recorded honestly:
+
+| Tool | Purpose | Result on this host |
+| --- | --- | --- |
+| `madge` | Circular dependency detection | **Ran** — `0` circular dependencies across 32 modules |
+| `jscpd` | Duplicate code detection | **Ran** (v3; v5 native binary fails to spawn) — `2.79%` duplicated lines, concentrated in fixture data literals |
+| TypeScript compiler API | Unused/dead export analysis (Knip substitute) | **Ran** — `219` exported declarations analysed, **`0` dead runtime code**; the only artefact is `export` keywords on internally-used helpers and type contracts |
+| Hand-rolled mutation harness | Mutation testing (Stryker substitute) | **Ran** — Stryker 10 hung during plugin resolution in the isolated env; a 10-mutant harness over `reserve.ts` killed **10 / 10** (100%) decision-logic mutants, source restored byte-for-byte |
+| `fast-check` | Property-based testing | **Ran** — `4` property suites, `120` random ledgers for conservation, `80` for allocation safety, plus determinism and overflow properties |
+| `axe-core` + Playwright | Accessibility | **Ran** — `0` violations across 7 routes at desktop and mobile against real production headers |
+| Semgrep | Static security analysis | **Unavailable** — only a 2023 wheel (1.38.0) could be installed and its registry rule sets failed to resolve. Substituted with manual adversarial review, targeted pattern scans, and a browser-enforced CSP test |
+| Knip | Dead code / unused deps | **Blocked** — its native parser is blocked by a Windows Application Control policy (`An Application Control policy has blocked this file`). Substituted with the TypeScript-API scanner above |
+
+**Established findings and their status**
+
+- **Shared mutable state in `reserve.ts` (fixed).** `computeMaxTransferableCore` used four module-level scratch arrays, making it silently non-reentrant. It now takes an explicit, caller-owned `TransferableWorkspace`; the allocation context owns one instance and reuses it (so no per-call allocation in the hot path), and one-off callers get a fresh workspace by default. Regression tests cover workspace reuse, interleaved independent workspaces, shrinking donor sets, and boundedness. Behaviour is unchanged: all 9 scenario categories still produce byte-identical output versus baseline `0aa24a1`.
+- **Adversarial input handling (verified).** Duplicate lot IDs are rejected (`DUPLICATE_ID`); unsafe integers are rejected by the quantity bound; hours beyond `MAX_HOUR_VALUE`, non-finite demand and negative committed units are rejected; an empty dataset is accepted and yields zeroed, conserved metrics. Hostile identifiers (`__proto__`, `constructor`, `prototype`) are accepted as data, do not crash the planner, and leave `Object.prototype` unchanged — the domain uses `Map` keys and typed-array indices, never plain-object keying of untrusted IDs.
+- **Aggregate bound.** With `MAX_QUANTITY = 1e6` and the largest record count at 20,000, any legal aggregate tops out at `2e10`, five orders of magnitude below the `9.007e15` safe-integer ceiling. This is asserted as a test so the numeric argument cannot silently rot.
+- **No dead code, no cycles, low duplication.** Duplication that remains is inside synthetic fixture data (repeated lot literals), where factoring it out would obscure the scenario definitions rather than improve them.
+- **Complexity.** Measured at strict thresholds (complexity 12, depth 4): the domain layer's largest functions are `runLedgerSimulation` (79) and `allocateTransfersWithContext` (71), both deliberately flat loop-and-branch simulators covered at 100% on their decision paths; the presentation layer's page components are large but declarative JSX. No refactor was performed for metric optics.
+- **CI.** `.github/workflows/ci.yml` adds typecheck, lint, coverage thresholds, build, bundle budget, dependency audit and a secret-pattern scan on push/PR, pinned to Node 24 (vitest 5 supports `^22.12 || ^24 || >=26`; the local Node 25 is outside that range). E2E and the benchmark remain pre-release local gates because they need a browser and a quiet host. **The workflow has not been executed remotely.**
 
 ### Contrast Verification (WCAG 2.1)
 - `#25221E` on `#FAF8F3`: **14.92:1** (`#25221E` on `#F0EBE3`: **13.34:1**)

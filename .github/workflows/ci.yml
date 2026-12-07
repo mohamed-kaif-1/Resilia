@@ -1,0 +1,63 @@
+name: CI
+
+# Fast, deterministic quality gates on every push to main and every pull request.
+# The E2E suite and the simulation benchmark are intentionally NOT part of this job:
+# they need a browser download and a quiet, unloaded host respectively, so they stay
+# as pre-release local gates (`npm run test:e2e`, `npm run bench`).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    name: Typecheck, lint, tests, build, audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # vitest 5 requires ^22.12.0 || ^24.0.0 || >=26.0.0
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests with coverage thresholds
+        run: npm run test:coverage
+
+      - name: Production build
+        run: npm run build
+
+      - name: Bundle budget
+        run: npm run check:bundle
+
+      - name: Dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Secret pattern scan (tracked sources)
+        run: |
+          if grep -rInE '(sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' src public index.html 2>/dev/null; then
+            echo "::error::Potential secret pattern detected in tracked sources"
+            exit 1
+          fi
+          echo "No secret patterns found."
