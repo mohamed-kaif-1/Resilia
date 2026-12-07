@@ -29,22 +29,35 @@ const ALL_ROUTES = [
   'comparison',
 ] as const;
 
-// Route changes start 140 ms CSS transitions on the navigation links. axe derives colour
-// contrast from the computed styles it samples, so auditing mid-fade measured an interpolated
-// foreground/background pair (e.g. #cfcecd on #896954 = 3.17:1) that never exists once the
-// page has settled (white on #6b442b = 7.9:1). Slower hosts reached axe inside that window.
-// Wait for fonts and every running transition/animation to finish before analysing.
+// Navigation links switch state immediately without low-contrast mid-fade frames.
+// Wait for webfonts and any active CSS animations/transitions to finish before auditing;
+// reject explicitly on timeout so a timeout is never treated as settled rendering.
 async function waitForSettledRendering(page: Page) {
   await page.evaluate(async () => {
     await document.fonts.ready;
     const nextFrame = () =>
       new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     await nextFrame();
-    await Promise.race([
-      Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))),
-      new Promise<void>((resolve) => setTimeout(resolve, 2000)),
-    ]);
-    await nextFrame();
+    const animations = document.getAnimations();
+    if (animations.length > 0) {
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))),
+          new Promise<never>((_, reject) => {
+            timerId = setTimeout(
+              () => reject(new Error('Timed out waiting for active CSS animations to finish.')),
+              2000,
+            );
+          }),
+        ]);
+      } finally {
+        if (timerId !== undefined) {
+          clearTimeout(timerId);
+        }
+      }
+      await nextFrame();
+    }
   });
 }
 
@@ -224,6 +237,11 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
     // Navigate back to Verification via sidebar link keyboard Enter
     await verLink.focus();
     await expectVisibleFocusStyle(verLink, 'verification sidebar link');
+    const navTransition = await verLink.evaluate((el) => {
+      const style = window.getComputedStyle(el);
+      return { property: style.transitionProperty, duration: style.transitionDuration };
+    });
+    expect(navTransition.property === 'none' || navTransition.duration === '0s').toBe(true);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('page-verification')).toBeVisible();
 
