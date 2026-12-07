@@ -27,220 +27,246 @@ function expectZeroErrors(tracker: ErrorTracker): void {
   expect(tracker.consoleErrors, 'Expected zero console.error messages').toEqual([]);
 }
 
-test.describe('RESILIA Medicine Redistribution Dashboard E2E', () => {
-  test('key-free initial load renders simulation notice and exact pre-reveal golden state', async ({
+test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
+  test('renders warm ivory Overview with active shortage case and links into verification', async ({
     page,
   }) => {
     const tracker = attachErrorTracker(page);
     await page.goto('/');
 
-    // Key-free direct entry with visible simulated decision support notice
-    const simBanner = page.getByRole('note', { name: 'Simulation notice' });
-    await expect(simBanner).toBeVisible();
-    await expect(simBanner).toContainText('SIMULATED DECISION SUPPORT');
-    await expect(simBanner).toContainText('Synthetic data only');
-
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-      'RESILIA — Verify Before Transfer',
+    // Header simulation disclosure works cleanly
+    const simToggle = page.getByTestId('simulation-info-toggle');
+    await expect(simToggle).toHaveText(/Simulation/);
+    await simToggle.click();
+    await expect(page.getByTestId('simulation-info-panel')).toContainText(
+      'Simulated decision support',
     );
-    await expect(page.getByTestId('scenario-select')).toHaveValue('confirmed_surplus');
-    await expect(page.getByTestId('reveal-mode-badge')).toHaveText('Pre-Reveal (Stale Held)');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('simulation-info-panel')).toBeHidden();
 
-    // Pre-reveal golden arithmetic: B=0, C=12, residual_gap=18
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('total-transfers-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('18 units');
+    // Overview Page 1 lead case metrics (30 needed, 12 confirmed, 18 uncovered)
+    await expect(page.getByTestId('page-overview')).toBeVisible();
+    await expect(page.getByTestId('overview-headline')).toHaveText('A shortage needs attention');
+    await expect(page.getByTestId('overview-case-identity')).toContainText('Clinic A (Recipient)');
+    await expect(page.getByTestId('overview-case-identity')).toContainText('Amoxicillin 500mg');
+    await expect(page.getByTestId('overview-case-identity')).toContainText('h36');
+    await expect(page.getByTestId('overview-required-units')).toHaveText('30');
+    await expect(page.getByTestId('overview-confirmed-units')).toHaveText('12');
+    await expect(page.getByTestId('overview-unmet-units')).toHaveText('18');
+    await expect(page.getByTestId('overview-next-action-text')).toContainText('Verify');
 
-    // Shortage projection & forecast KPIs
-    await expect(page.getByTestId('first-shortage-hour')).toHaveText('Hour 36');
-    await expect(page.getByTestId('bridge-demand-units')).toHaveText('30 units');
-    await expect(page.getByTestId('forecast-model-name')).toHaveText('trailing-average');
-
-    // Ranked check due by hour 12 on LOT-B1 with decision swing 30
-    const rankedTable = page.getByTestId('ranked-checks-table');
-    await expect(rankedTable).toBeVisible();
-    const firstCheckRow = rankedTable.locator('tbody tr').first();
-    await expect(firstCheckRow).toContainText('#1');
-    await expect(firstCheckRow).toContainText('LOT-B1');
-    await expect(firstCheckRow).toContainText('30 units');
-    await expect(firstCheckRow).toContainText('h 12');
-    await expect(firstCheckRow).toContainText('Timely');
-
-    // Confirmed fallback C=12 reserved while B is held
-    await expect(page.getByTestId('fallback-reservation-list')).toContainText('LOT-C1');
-    await expect(page.getByTestId('fallback-reservation-list')).toContainText('12 units');
+    // Primary CTA jumps to Verification preserving scenario
+    await page.getByTestId('overview-primary-action').click();
+    await expect(page.getByTestId('page-verification')).toBeVisible();
+    await expect(page.getByTestId('before-confirmed-units')).toHaveText('12 units');
+    await expect(page.getByTestId('before-unmet-units')).toHaveText('18 units');
+    await expect(page.getByTestId('after-plan-empty')).toBeVisible();
 
     expectZeroErrors(tracker);
   });
 
-  test('executes all 3 golden branches via scenario preset selection and Reveal Simulated Count', async ({
+  test('persists recalculated verification state across all 7 pages, handles outdated edits, and resets cleanly', async ({
     page,
   }) => {
     const tracker = attachErrorTracker(page);
-    await page.goto('/');
-
-    // 1) confirmed_surplus: B=30, C=0, residual_gap=0
-    await page.getByTestId('reveal-count-button').click();
-    await expect(page.getByTestId('reveal-mode-badge')).toHaveText('Post-Reveal (Confirmed)');
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('30 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('0 units');
-    await expect(page.getByTestId('reveal-outcomes-list')).toContainText(
-      'Timely (30 units allocated)',
-    );
-
-    // 2) limited_surplus: switches back to pre-reveal, then reveals B=5, C=12, residual_gap=13
-    await page.getByTestId('scenario-select').selectOption('limited_surplus');
-    await expect(page.getByTestId('reveal-mode-badge')).toHaveText('Pre-Reveal (Stale Held)');
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('18 units');
-
-    await page.getByTestId('reveal-count-button').click();
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('5 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('13 units');
-    await expect(page.getByTestId('reveal-outcomes-list')).toContainText(
-      'Timely (5 units allocated)',
-    );
-
-    // 3) confirmation_too_late: switches to pre-reveal, then reveals B=0, C=12, residual_gap=18 with CHECK_TOO_LATE
-    await page.getByTestId('scenario-select').selectOption('confirmation_too_late');
-    await expect(page.getByTestId('cutoff-timeliness-badge')).toHaveText(
-      'Misses Cutoff (h 14 > h 12)',
-    );
-    await page.getByTestId('reveal-count-button').click();
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('18 units');
-    await expect(page.getByTestId('reveal-outcomes-list')).toContainText(
-      'CHECK_TOO_LATE (0 units allocated)',
-    );
-    await expect(page.getByTestId('decision-reasons-list')).toContainText('CHECK_TOO_LATE');
-
-    expectZeroErrors(tracker);
-  });
-
-  test('recomputes golden outcomes interactively from physical count & confirmation hour inputs and resets cleanly', async ({
-    page,
-  }) => {
-    const tracker = attachErrorTracker(page);
-    await page.goto('/');
+    await page.goto('/#/verification');
 
     const countInput = page.getByTestId('physical-count-input');
     const hourInput = page.getByTestId('confirmation-hour-input');
-    const revealButton = page.getByTestId('reveal-count-button');
+    const compareBtn = page.getByTestId('compare-plans-button');
 
-    // Interactive limited_surplus via inputs (50 units at hour 4 <= cutoff 12)
+    // 1) Initial 80 at h4 => B=30, C=0, remaining=0
+    await compareBtn.click();
+    await expect(page.getByTestId('after-plan-badge')).toHaveText('Active plan');
+    await expect(page.getByTestId('after-confirmed-units')).toContainText('30 units');
+    await expect(page.getByTestId('after-unmet-units')).toContainText('0 units');
+
+    // Before-verification snapshot remains stable at 12 / 18
+    await expect(page.getByTestId('before-confirmed-units')).toHaveText('12 units');
+    await expect(page.getByTestId('before-unmet-units')).toHaveText('18 units');
+
+    // 2) Edit input without recalculating => marks after-plan outdated and preserves active 30/0 across pages
     await countInput.fill('50');
+    await expect(page.getByTestId('after-plan-badge')).toHaveText('Outdated — recalculate');
+    await expect(page.getByTestId('comparison-outdated-notice')).toBeVisible();
+    await page.getByTestId('nav-overview').click();
+    await expect(page.getByTestId('overview-confirmed-units')).toHaveText('30');
+    await expect(page.getByTestId('overview-unmet-units')).toHaveText('0');
+
+    // 3) Return to Verification and recalculate with 50 at h4 => B=5, C=12, remaining=13
+    await page.getByTestId('nav-verification').click();
     await hourInput.fill('4');
-    await revealButton.click();
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('5 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('13 units');
+    await compareBtn.click();
+    await expect(page.getByTestId('after-plan-badge')).toHaveText('Active plan');
+    await expect(page.getByTestId('after-confirmed-units')).toContainText('17 units');
+    await expect(page.getByTestId('after-unmet-units')).toContainText('13 units');
 
-    // Interactive confirmed_surplus via inputs (80 units at hour 12 = exact cutoff boundary)
-    await countInput.fill('80');
-    await hourInput.fill('12');
-    await expect(page.getByTestId('cutoff-timeliness-badge')).toHaveText('Timely (h 12 ≤ h 12)');
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('30 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('0 units');
+    // Cross-page consistency check across Overview, Transfers, Procurement
+    await page.getByTestId('nav-overview').click();
+    await expect(page.getByTestId('overview-confirmed-units')).toHaveText('17');
+    await expect(page.getByTestId('overview-unmet-units')).toHaveText('13');
 
-    // Interactive confirmation_too_late via inputs (hour 14 > cutoff 12)
+    await page.getByTestId('nav-transfers').click();
+    await expect(page.getByTestId('total-transfers-supplied')).toHaveText('17 units total');
+    await expect(page.getByTestId('proposals-table')).toContainText('5');
+    await expect(page.getByTestId('proposals-table')).toContainText('12');
+    await expect(page.getByTestId('proposals-table')).toContainText('XFER-001');
+    await expect(page.getByTestId('proposals-table')).toContainText('XFER-002');
+
+    await page.getByTestId('nav-procurement').click();
+    await expect(page.getByTestId('procurement-bridge-gap')).toHaveText('13 units');
+
+    // 4) Late arrival (h14 > cutoff h12) => B=0, C=12, remaining=18
+    await page.getByTestId('nav-verification').click();
     await hourInput.fill('14');
     await expect(page.getByTestId('cutoff-timeliness-badge')).toHaveText(
-      'Misses Cutoff (h 14 > h 12)',
+      'After cutoff (h14 > h12)',
     );
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('18 units');
-    await expect(page.getByTestId('decision-reasons-list')).toContainText('CHECK_TOO_LATE');
+    await compareBtn.click();
+    await expect(page.getByTestId('after-confirmed-units')).toContainText('12 units');
+    await expect(page.getByTestId('after-unmet-units')).toContainText('18 units');
+    await expect(page.getByTestId('after-plan-explanation')).toContainText('after the h12 dispatch cutoff');
 
-    // Switch scenario and then click Reset Simulation to verify clean pre-reveal restoration
-    await page.getByTestId('scenario-select').selectOption('limited_surplus');
+    // 5) Browser back/forward & Reset
+    await page.goBack();
+    await expect(page.getByTestId('page-procurement')).toBeVisible();
+    await page.goForward();
+    await expect(page.getByTestId('page-verification')).toBeVisible();
+
     await page.getByTestId('reset-button').click();
-
     await expect(page.getByTestId('scenario-select')).toHaveValue('confirmed_surplus');
-    await expect(page.getByTestId('reveal-mode-badge')).toHaveText('Pre-Reveal (Stale Held)');
+    await expect(page.getByTestId('after-plan-empty')).toBeVisible();
     await expect(countInput).toHaveValue('80');
     await expect(hourInput).toHaveValue('4');
-    await expect(page.getByTestId('cutoff-timeliness-badge')).toHaveText('Timely (h 4 ≤ h 12)');
-    await expect(page.getByTestId('donor-b-supplied')).toHaveText('0 units');
-    await expect(page.getByTestId('donor-c-supplied')).toHaveText('12 units');
-    await expect(page.getByTestId('remaining-bridge-gap')).toHaveText('18 units');
 
     expectZeroErrors(tracker);
   });
 
-  test('displays FEFO lot queue, chart HTML table equivalent, no-stockout text, procurement ETA, and 3-policy suite', async ({
+  test('validates verification inputs, handles empty search and no-shortage states, and navigates Inventory to Verification', async ({
     page,
   }) => {
     const tracker = attachErrorTracker(page);
-    await page.goto('/');
+    await page.goto('/#/verification');
 
-    // 1) Shortage timeline SVG + accessible HTML <table> equivalent
+    const countInput = page.getByTestId('physical-count-input');
+    const hourInput = page.getByTestId('confirmation-hour-input');
+    const compareBtn = page.getByTestId('compare-plans-button');
+
+    // Invalid count (-1) blocks submission with inline error
+    await countInput.fill('-1');
+    await expect(page.locator('#physical-count-error')).toBeVisible();
+    await expect(compareBtn).toBeDisabled();
+
+    await countInput.fill('80');
+    await hourInput.fill('999');
+    await expect(page.locator('#confirmation-hour-error')).toBeVisible();
+    await expect(compareBtn).toBeDisabled();
+    await hourInput.fill('4');
+    await expect(compareBtn).toBeEnabled();
+
+    // Inventory searchable medicine list + empty search + batch details + link to Verification
+    await page.getByTestId('nav-inventory').click();
+    await expect(page.getByTestId('page-inventory')).toBeVisible();
+    const searchInput = page.getByTestId('medicine-search-input');
+    await searchInput.fill('nonexistent-medicine');
+    await expect(page.getByTestId('medicine-search-empty')).toBeVisible();
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(page.getByTestId('inventory-facility-table')).toContainText('District Hub B');
+
+    await page.getByTestId('batch-details-disclosure').locator('summary').click();
+    await expect(page.getByTestId('lot-expiry-table')).toBeVisible();
+
+    // Direct Verify link jumps to Verification with LOT-B1 selected
+    await page.getByTestId('verify-from-inventory-LOT-B1').click();
+    await expect(page.getByTestId('page-verification')).toBeVisible();
+    await expect(page.getByTestId('verification-lot-context')).toContainText('LOT-B1');
+
+    // Accurate fresh stock scenario: Overview shows covered shortage, Procurement shows 0-unit order, Forecasts Hub B shows no shortage
+    await page.getByTestId('scenario-select').selectOption('accurate_stock');
+    await page.getByTestId('nav-overview').click();
+    await expect(page.getByTestId('overview-headline')).toHaveText('Shortage covered by active plan');
+    await expect(page.getByTestId('overview-confirmed-units')).toHaveText('30');
+    await expect(page.getByTestId('overview-unmet-units')).toHaveText('0');
+
+    await page.getByTestId('nav-forecasts').click();
+    await page.getByTestId('forecast-facility-select').selectOption('B');
+    await expect(page.getByTestId('forecast-shortage-status')).toHaveText(
+      'No shortage within horizon',
+    );
+
+    await page.getByTestId('nav-procurement').click();
+    await expect(page.getByTestId('recommended-order-units')).toHaveText('0 units');
+    await expect(page.getByTestId('procurement-bridge-gap')).toHaveText('0 units');
+
+    // No-feasible-donor scenario: Transfers shows empty state
+    await page.getByTestId('scenario-select').selectOption('no_feasible_donor');
+    await page.getByTestId('nav-transfers').click();
+    await expect(page.getByTestId('proposals-empty-state')).toBeVisible();
+
+    expectZeroErrors(tracker);
+  });
+
+  test('renders Forecasts, Transfers, Procurement, and Policy Comparison expandable details and direct routes', async ({
+    page,
+  }) => {
+    const tracker = attachErrorTracker(page);
+
+    // Direct route loading to Forecasts
+    await page.goto('/#/forecasts');
+    await expect(page.getByTestId('page-forecasts')).toBeVisible();
     await expect(
-      page.getByRole('img', { name: /Hourly inventory and demand chart/i }),
+      page.getByRole('img', { name: /Stock and demand trajectory/i }),
     ).toBeVisible();
-    const timelineTable = page.getByTestId('hourly-timeline-table');
-    await expect(timelineTable).toBeVisible();
-    await expect(timelineTable.locator('tbody tr')).toHaveCount(72);
+    await expect(page.getByTestId('forecast-empirical-range')).toContainText(
+      'non-probabilistic empirical scenario range',
+    );
 
-    // 2) FEFO lot expiry panel on golden scenario
-    const lotTable = page.getByTestId('lot-expiry-table');
-    await expect(lotTable).toBeVisible();
-    await expect(lotTable.locator('tbody tr')).toHaveCount(3);
-    await expect(page.getByTestId('stale-lots-count')).toHaveText('1');
-    await expect(lotTable).toContainText('LOT-B1');
-    await expect(lotTable).toContainText('Stale Count');
-    await expect(lotTable).toContainText('24 h');
+    await page.getByTestId('hourly-data-disclosure').locator('summary').click();
+    await expect(page.getByTestId('hourly-timeline-table').locator('tbody tr')).toHaveCount(72);
 
-    // 3) Procurement ETA + LATE_PROCUREMENT on golden scenario
-    await expect(page.getByTestId('procurement-eta-hour')).toHaveText('Hour 48');
-    await expect(page.getByTestId('late-procurement-badge')).toHaveText('LATE_PROCUREMENT');
+    await page.getByTestId('forecast-details-disclosure').locator('summary').click();
+    await expect(page.getByTestId('forecast-model-name')).toHaveText('trailing-average');
+
+    // Transfers route: first row expanded schematic + toggle collapse/expand + rejected alternatives disclosure
+    await page.goto('/#/transfers');
+    await expect(page.getByTestId('page-transfers')).toBeVisible();
+    await expect(page.getByTestId('transfer-details-XFER-001')).toBeVisible();
+    await page.getByTestId('toggle-transfer-XFER-001').click();
+    await expect(page.getByTestId('transfer-details-XFER-001')).toBeHidden();
+    await page.getByTestId('toggle-transfer-XFER-001').click();
+    await expect(page.getByTestId('transfer-details-XFER-001')).toBeVisible();
+    await page.getByTestId('rejected-alternatives-disclosure').locator('> summary').click();
+    await expect(page.getByTestId('decision-reasons-list')).toContainText('Stock count needs updating');
+
+    // Procurement route: late delivery warning + expandable order calculation + link to Transfers
+    await page.goto('/#/procurement');
+    await expect(page.getByTestId('page-procurement')).toBeVisible();
+    await expect(page.getByTestId('late-procurement-badge')).toHaveText(
+      'Arrives after shortage starts',
+    );
     await expect(page.getByTestId('late-procurement-warning')).toContainText(
-      'never retroactively erase earlier unmet demand',
+      'never retroactively erases earlier unmet demand',
     );
+    await page.getByTestId('order-calculation-disclosure').locator('summary').click();
+    await expect(page.getByTestId('recommended-order-units')).toHaveText('0 units');
     await expect(page.getByTestId('procurement-bridge-gap')).toHaveText('18 units');
+    await expect(page.getByTestId('procurement-eta-hour')).toHaveText('Arrival: Hour 48');
+    await page.getByTestId('procurement-to-transfers').click();
+    await expect(page.getByTestId('page-transfers')).toBeVisible();
 
-    // 4) 3-policy comparison table + paired 10-scenario suite drawer
-    const policyTable = page.getByTestId('policy-comparison-table');
-    await expect(policyTable.locator('tbody tr')).toHaveCount(3);
-    await expect(page.getByTestId('policy-row-ledger-only')).toContainText('Ledger-Only');
-    await expect(page.getByTestId('policy-row-always-confirm')).toContainText('Always-Confirm');
-    await expect(page.getByTestId('policy-row-targeted-verification')).toContainText(
-      'Targeted Verification',
-    );
-    await expect(page.getByTestId('policy-deltas-list')).toContainText('GAIN');
+    // Policy Comparison route: active findings + expandable table + benchmark suite
+    await page.goto('/#/comparison');
+    await expect(page.getByTestId('page-comparison')).toBeVisible();
+    await expect(page.getByTestId('policy-deltas-list')).toContainText('Compared with');
 
-    const toggleSuiteBtn = page.getByTestId('toggle-benchmark-suite');
-    await expect(toggleSuiteBtn).toHaveAttribute('aria-expanded', 'false');
-    await toggleSuiteBtn.click();
-    await expect(toggleSuiteBtn).toHaveAttribute('aria-expanded', 'true');
+    await page.getByTestId('policy-full-results-disclosure').locator('summary').click();
+    await expect(page.getByTestId('policy-comparison-table').locator('tbody tr')).toHaveCount(3);
 
+    await page.getByTestId('toggle-benchmark-suite').click();
     const suitePanel = page.getByTestId('benchmark-suite-panel');
     await expect(suitePanel).toBeVisible();
     await expect(suitePanel).toContainText('Yes (10/10)');
     await expect(suitePanel.locator('table').nth(1).locator('tbody tr')).toHaveCount(10);
-
-    // 5) Check explicit "No stockout within horizon" on accurate_stock (Hub B series)
-    await page.getByTestId('scenario-select').selectOption('accurate_stock');
-    await expect(page.getByTestId('stale-lots-count')).toHaveText('0');
-    await expect(page.getByTestId('ranked-checks-empty')).toBeVisible();
-    await page.locator('#pair-select').selectOption('B::X');
-    await expect(page.getByTestId('first-shortage-hour')).toHaveText('No stockout within horizon');
-
-    // 6) Check FEFO earliest-expiry order & EXPIRY_AT_ARRIVAL on expiry_loss
-    await page.getByTestId('scenario-select').selectOption('expiry_loss');
-    const expiryRows = page.getByTestId('lot-expiry-table').locator('tbody tr');
-    await expect(expiryRows.nth(0)).toContainText('LOT-B-EXP');
-    await expect(expiryRows.nth(0)).toContainText('h 8');
-    await expect(expiryRows.nth(1)).toContainText('LOT-B-GOOD');
-    await expect(expiryRows.nth(1)).toContainText('h 200');
-    await expect(page.getByTestId('facility-expiry-waste')).toHaveText('12 units');
-    await expect(page.getByTestId('decision-reasons-list')).toContainText('EXPIRY_AT_ARRIVAL');
 
     expectZeroErrors(tracker);
   });
