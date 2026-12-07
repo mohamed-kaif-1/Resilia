@@ -190,10 +190,39 @@ test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
     await page.getByTestId('batch-details-disclosure').locator('summary').click();
     await expect(page.getByTestId('lot-expiry-table')).toBeVisible();
 
-    // Direct Verify link jumps to Verification with LOT-B1 selected
+    // Direct Verify link jumps to Verification, then brand home link returns cleanly
     await page.getByTestId('verify-from-inventory-LOT-B1').click();
     await expect(page.getByTestId('page-verification')).toBeVisible();
     await expect(page.getByTestId('verification-lot-context')).toContainText('LOT-B1');
+
+    await page.getByRole('link', { name: 'RESILIA home' }).click();
+    await expect(page.getByTestId('page-overview')).toBeVisible();
+
+    // Verify all brand, favicon, touch-icon, and OG image assets load cleanly with HTTP 200
+    for (const assetPath of [
+      '/favicon.ico',
+      '/favicon-32x32.png',
+      '/apple-touch-icon.png',
+      '/brand/resilia-logo-horizontal.png',
+      '/brand/resilia-mark.png',
+      '/brand/resilia-og-preview.png',
+    ]) {
+      const resp = await page.request.get(assetPath);
+      expect(resp.status(), `Expected ${assetPath} to return HTTP 200`).toBe(200);
+    }
+    const desktopBrandSrc = await page
+      .getByTestId('brand-home-link')
+      .locator('img')
+      .evaluate((el: HTMLImageElement) => ({
+        currentSrc: el.currentSrc,
+        complete: el.complete,
+        naturalWidth: el.naturalWidth,
+      }));
+    expect(desktopBrandSrc.complete).toBe(true);
+    expect(desktopBrandSrc.naturalWidth).toBeGreaterThan(0);
+    expect(desktopBrandSrc.currentSrc).toContain('/brand/resilia-logo-horizontal.png');
+
+    await page.getByTestId('nav-verification').click();
 
     // Accurate fresh stock scenario: Overview shows covered shortage, Procurement shows 0-unit order, Forecasts Hub B shows no shortage
     await page.getByTestId('scenario-select').selectOption('accurate_stock');

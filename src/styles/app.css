@@ -146,18 +146,43 @@ a:hover {
   min-width: 0;
 }
 
-.wordmark {
-  font-family: var(--font-serif);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--ink-primary);
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  padding: 2px;
   text-decoration: none;
-  line-height: 1.2;
+  line-height: 0;
 }
 
-.wordmark:hover {
-  color: var(--accent-primary);
+.brand-static {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.brand-picture {
+  display: block;
+  line-height: 0;
+}
+
+.brand-img {
+  display: block;
+  width: 140px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.brand-img-mark {
+  width: 32px;
+  height: 32px;
+}
+
+.brand-img-horizontal {
+  width: 140px;
+  height: 32px;
 }
 
 .top-bar-controls {
@@ -861,6 +886,10 @@ h3 {
 
 /* Responsive Breakpoints */
 @media (max-width: 960px) {
+  .top-bar {
+    flex-wrap: wrap;
+  }
+
   .workspace-body {
     grid-template-columns: 1fr;
   }
@@ -890,6 +919,11 @@ h3 {
     gap: 10px;
   }
 
+  .top-bar-left {
+    width: 100%;
+    justify-content: space-between;
+  }
+
   .top-bar-controls {
     width: 100%;
     justify-content: space-between;
@@ -910,6 +944,18 @@ h3 {
 
   .surface-card {
     padding: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .brand-img {
+    width: 32px;
+    height: 32px;
+  }
+
+  .brand-img-horizontal {
+    width: 132px;
+    height: 30px;
   }
 }
 

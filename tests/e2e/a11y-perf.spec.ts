@@ -53,15 +53,15 @@ async function expectNoHorizontalOverflow(page: Page, label: string) {
 }
 
 test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) & E3 Performance', () => {
-  test('passes zero axe violations across all 7 pages at 1366x900, 768x1024, 640x450 (200% zoom), and 320x640 reflow', async ({
-    page,
-  }) => {
-    for (const vp of [
-      { width: 1366, height: 900, label: 'desktop-1366' },
-      { width: 768, height: 1024, label: 'tablet-768' },
-      { width: 640, height: 450, label: 'zoom-200pct-640' },
-      { width: 320, height: 640, label: 'reflow-320' },
-    ]) {
+  for (const vp of [
+    { width: 1366, height: 900, label: 'desktop-1366' },
+    { width: 768, height: 1024, label: 'tablet-768' },
+    { width: 640, height: 450, label: 'zoom-200pct-640' },
+    { width: 320, height: 640, label: 'reflow-320' },
+  ]) {
+    test(`passes zero axe violations and zero overflow across all 7 pages at ${vp.label}`, async ({
+      page,
+    }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const route of ALL_ROUTES) {
         await page.goto(`/#/${route}`);
@@ -69,8 +69,8 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
         await expectNoHorizontalOverflow(page, `${vp.label}-${route}`);
         await expectZeroAxeViolations(page, `${vp.label}-${route}`);
       }
-    }
-  });
+    });
+  }
 
   test('traps focus inside mobile navigation drawer, handles Escape focus return, and prevents overflow at 390x844 and 320x640', async ({
     page,
@@ -78,6 +78,33 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/#/overview');
     await expectNoHorizontalOverflow(page, 'mobile-390-overview');
+
+    const mobileBrandInfo = await page
+      .getByTestId('brand-home-link')
+      .locator('img')
+      .evaluate((el: HTMLImageElement) => ({
+        currentSrc: el.currentSrc,
+        complete: el.complete,
+        naturalWidth: el.naturalWidth,
+      }));
+    expect(mobileBrandInfo.complete).toBe(true);
+    expect(mobileBrandInfo.naturalWidth).toBeGreaterThan(0);
+    expect(mobileBrandInfo.currentSrc).toContain('/brand/resilia-mark.png');
+
+    // Verify brand does not overlap header controls or scenario select on narrow mobile
+    const headerOverlap = await page.evaluate(() => {
+      const brand = document.querySelector('[data-testid="brand-home-link"]');
+      const controls = document.querySelector('.top-bar-controls');
+      const menuBtnEl = document.querySelector('[data-testid="mobile-menu-button"]');
+      if (!brand || !controls || !menuBtnEl) return true;
+      const b = brand.getBoundingClientRect();
+      const c = controls.getBoundingClientRect();
+      const m = menuBtnEl.getBoundingClientRect();
+      const intersects = (r1: DOMRect, r2: DOMRect) =>
+        !(r1.right <= r2.left || r1.left >= r2.right || r1.bottom <= r2.top || r1.top >= r2.bottom);
+      return intersects(b, c) || intersects(b, m);
+    });
+    expect(headerOverlap, 'Brand link must not overlap menu button or controls').toBe(false);
 
     const menuBtn = page.getByTestId('mobile-menu-button');
     const drawer = page.getByRole('dialog', { name: 'Site navigation' });
@@ -129,6 +156,7 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
     await page.goto('/#/overview');
 
     const skipLink = page.getByRole('link', { name: 'Skip to main content' });
+    const brandLink = page.getByRole('link', { name: 'RESILIA home' });
     const scenarioSelect = page.getByTestId('scenario-select');
     const resetButton = page.getByTestId('reset-button');
 
@@ -137,6 +165,9 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
     await expectVisibleFocusStyle(skipLink, 'skip link');
 
     await page.keyboard.press('Tab');
+    await expect(brandLink).toBeFocused();
+    await expectVisibleFocusStyle(brandLink, 'RESILIA home brand link');
+
     await page.keyboard.press('Tab');
     await expect(scenarioSelect).toBeFocused();
     await expectVisibleFocusStyle(scenarioSelect, 'scenario select');
@@ -145,8 +176,16 @@ test.describe('RESILIA Accessibility, Responsive Widths (1366/768/640/390/320) &
     await expect(resetButton).toBeFocused();
     await expectVisibleFocusStyle(resetButton, 'reset button');
 
-    // Navigate to Verification via sidebar link keyboard Enter
+    // Navigate away then return home via brand link keyboard Enter
     const verLink = page.getByTestId('nav-verification');
+    await verLink.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('page-verification')).toBeVisible();
+    await brandLink.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('page-overview')).toBeVisible();
+
+    // Navigate back to Verification via sidebar link keyboard Enter
     await verLink.focus();
     await expectVisibleFocusStyle(verLink, 'verification sidebar link');
     await page.keyboard.press('Enter');

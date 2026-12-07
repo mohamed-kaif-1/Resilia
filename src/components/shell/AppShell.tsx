@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Brand } from '../Brand';
 import { APP_ROUTES, routeHref, type AppRouteId } from '../../state/router';
 
 export interface HeaderScenarioOption {
@@ -262,18 +263,16 @@ export function AppShell({
             <span className="mobile-menu-label">Menu</span>
           </button>
 
-          <a
+          <Brand
+            variant="responsive"
             href={routeHref('overview')}
-            className="wordmark"
             onClick={(event) => {
               if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) {
                 event.preventDefault();
                 handleNavClick('overview');
               }
             }}
-          >
-            RESILIA
-          </a>
+          />
         </div>
 
         <div className="top-bar-controls">
@@ -374,7 +373,7 @@ export function AppShell({
               onClick={(event) => event.stopPropagation()}
             >
               <div className="mobile-drawer-head">
-                <span className="wordmark">RESILIA</span>
+                <Brand variant="horizontal" />
                 <button
                   ref={drawerCloseRef}
                   type="button"
@@ -388,7 +387,9 @@ export function AppShell({
               </div>
               <nav aria-label="Mobile pages">{renderNavLinks('mobile-nav', true)}</nav>
               <div className="sidebar-footer tabular-nums">
-                <p className="sidebar-meta-line">Origin h{asOfHour} · {horizonHours}h window</p>
+                <p className="sidebar-meta-line">
+                  Origin h0 · Decision h{asOfHour} ({horizonHours}h)
+                </p>
                 <p className="sidebar-meta-line">Dispatch cutoff h{dispatchCutoffHour}</p>
               </div>
             </div>
