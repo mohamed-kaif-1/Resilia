@@ -744,17 +744,21 @@ export function evaluatePairedPolicies(
     verificationRequired: true,
   }));
 
-  const alwaysPrePlan = planWithVerification({
+  // Both verified policies share identical wiring; only the lot set they confirm and the rule
+  // for deciding which lots were actually checked differ. Keeping that wiring in one place
+  // removes the risk of the two policies drifting apart.
+  const verificationBase: Omit<
+    Parameters<typeof planWithVerification>[0],
+    'observedLots' | 'alwaysConfirm'
+  > = {
     asOfHour: scenario.asOfHour,
     dispatchCutoffHour,
     ...(scenario.staleThresholdHours !== undefined
       ? { staleThresholdHours: scenario.staleThresholdHours }
       : {}),
     defaultConfirmationHour,
-    alwaysConfirm: true,
     facilities: scenario.facilities,
     medicines: scenario.medicines,
-    observedLots: allLotsRequireConfirm,
     routes: scenario.routes,
     requests,
     ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
@@ -764,7 +768,50 @@ export function evaluatePairedPolicies(
       ? { expectedConfirmationHours: options.expectedConfirmationHours }
       : {}),
     precomputedContext: sharedContext,
-  });
+  };
+
+  // Reveal every checked lot with its physical truth (or its observed count when no truth exists).
+  const buildRevealedCounts = (checkedLotIds: ReadonlySet<string>): RevealedLotCount[] => {
+    const counts: RevealedLotCount[] = [];
+    for (const lot of scenario.observedLots) {
+      if (!checkedLotIds.has(lot.lotId)) {
+        continue;
+      }
+      const truth = truthByLotId.get(lot.lotId);
+      const revealedTotalUnits =
+        truth !== undefined ? truth.physicalTotalUnits : lot.observedTotalUnits;
+      const revealedAtHour =
+        truth !== undefined && truth.countRevealedHour !== undefined
+          ? truth.countRevealedHour
+          : (options.expectedConfirmationHours?.get(lot.lotId) ?? defaultConfirmationHour);
+      counts.push({ lotId: lot.lotId, revealedTotalUnits, revealedAtHour });
+    }
+    return counts;
+  };
+
+  const runVerifiedPolicy = (params: {
+    readonly observedLots: readonly ObservedLot[];
+    readonly alwaysConfirm: boolean;
+    readonly selectCheckedLotIds: (prePlan: VerificationPlanResult) => ReadonlySet<string>;
+  }): {
+    readonly plan: VerificationPlanResult;
+    readonly checkedLotIds: ReadonlySet<string>;
+  } => {
+    const prePlan = planWithVerification({
+      ...verificationBase,
+      observedLots: params.observedLots,
+      alwaysConfirm: params.alwaysConfirm,
+    });
+    const checkedLotIds = params.selectCheckedLotIds(prePlan);
+    const plan = planWithVerification({
+      ...verificationBase,
+      observedLots: params.observedLots,
+      alwaysConfirm: params.alwaysConfirm,
+      revealedCounts: buildRevealedCounts(checkedLotIds),
+      precomputedPrePlan: prePlan,
+    });
+    return { plan, checkedLotIds };
+  };
 
   const candidateDonorLotIds = new Set<string>();
   const requestFacilitiesByMed = new Map<string, Set<string>>();
@@ -785,58 +832,28 @@ export function evaluatePairedPolicies(
     }
   }
 
-  // Every ranked check + every late excluded check on a candidate donor lot was attempted
-  const alwaysCheckedLotIds = new Set<string>([
-    ...alwaysPrePlan.rankedChecks
-      .filter((c) => candidateDonorLotIds.has(c.lotId))
-      .map((c) => c.lotId),
-    ...alwaysPrePlan.excludedChecks
-      .filter((e) => e.reason.code === 'CHECK_TOO_LATE' && candidateDonorLotIds.has(e.lotId))
-      .map((e) => e.lotId),
-  ]);
-
-  const alwaysRevealedCounts: RevealedLotCount[] = [];
-  for (const lot of scenario.observedLots) {
-    if (!alwaysCheckedLotIds.has(lot.lotId)) {
-      continue;
-    }
-    const truth = truthByLotId.get(lot.lotId);
-    const revealedTotalUnits = truth !== undefined ? truth.physicalTotalUnits : lot.observedTotalUnits;
-    const revealedAtHour =
-      truth !== undefined && truth.countRevealedHour !== undefined
-        ? truth.countRevealedHour
-        : (options.expectedConfirmationHours?.get(lot.lotId) ?? defaultConfirmationHour);
-    alwaysRevealedCounts.push({
-      lotId: lot.lotId,
-      revealedTotalUnits,
-      revealedAtHour,
-    });
-  }
-
-  const alwaysPlan = planWithVerification({
-    asOfHour: scenario.asOfHour,
-    dispatchCutoffHour,
-    ...(scenario.staleThresholdHours !== undefined
-      ? { staleThresholdHours: scenario.staleThresholdHours }
-      : {}),
-    defaultConfirmationHour,
-    alwaysConfirm: true,
-    facilities: scenario.facilities,
-    medicines: scenario.medicines,
+  // Always-confirm checks every candidate donor lot, including checks that miss the cutoff.
+  const alwaysRun = runVerifiedPolicy({
     observedLots: allLotsRequireConfirm,
-    routes: scenario.routes,
-    requests,
-    ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: reserveHourlyDemand,
-    defaultProtectionWindowHours,
-    ...(options.expectedConfirmationHours !== undefined
-      ? { expectedConfirmationHours: options.expectedConfirmationHours }
-      : {}),
-    revealedCounts: alwaysRevealedCounts,
-    precomputedPrePlan: alwaysPrePlan,
-    precomputedContext: sharedContext,
+    alwaysConfirm: true,
+    selectCheckedLotIds: (prePlan) => {
+      const checked = new Set<string>();
+      for (const check of prePlan.rankedChecks) {
+        if (candidateDonorLotIds.has(check.lotId)) {
+          checked.add(check.lotId);
+        }
+      }
+      for (const excluded of prePlan.excludedChecks) {
+        if (
+          excluded.reason.code === 'CHECK_TOO_LATE' &&
+          candidateDonorLotIds.has(excluded.lotId)
+        ) {
+          checked.add(excluded.lotId);
+        }
+      }
+      return checked;
+    },
   });
-
   const alwaysConfirmResult = finalizePolicyRun({
     policy: 'always-confirm',
     scenario,
@@ -849,82 +866,20 @@ export function evaluatePairedPolicies(
     reserveHourlyDemandByPair,
     worldTruthList,
     truthByLotId,
-    allocation: alwaysPlan.finalAllocation,
-    verification: alwaysPlan,
-    verificationCount: alwaysCheckedLotIds.size,
-    extraReasons: alwaysPlan.reasons,
+    allocation: alwaysRun.plan.finalAllocation,
+    verification: alwaysRun.plan,
+    verificationCount: alwaysRun.checkedLotIds.size,
+    extraReasons: alwaysRun.plan.reasons,
     defaultProtectionWindowHours,
     procurementConfig,
   });
 
   // 3. Targeted-verification: only verifies timely stale lots with decisionSwingUnits > 0
-  const targetedPrePlan = planWithVerification({
-    asOfHour: scenario.asOfHour,
-    dispatchCutoffHour,
-    ...(scenario.staleThresholdHours !== undefined
-      ? { staleThresholdHours: scenario.staleThresholdHours }
-      : {}),
-    defaultConfirmationHour,
-    alwaysConfirm: false,
-    facilities: scenario.facilities,
-    medicines: scenario.medicines,
+  const targetedRun = runVerifiedPolicy({
     observedLots: scenario.observedLots,
-    routes: scenario.routes,
-    requests,
-    ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: reserveHourlyDemand,
-    defaultProtectionWindowHours,
-    ...(options.expectedConfirmationHours !== undefined
-      ? { expectedConfirmationHours: options.expectedConfirmationHours }
-      : {}),
-    precomputedContext: sharedContext,
-  });
-
-  const targetedCheckedLotIds = new Set<string>(
-    targetedPrePlan.rankedChecks.map((c) => c.lotId),
-  );
-  const targetedRevealedCounts: RevealedLotCount[] = [];
-  for (const lot of scenario.observedLots) {
-    if (!targetedCheckedLotIds.has(lot.lotId)) {
-      continue;
-    }
-    const truth = truthByLotId.get(lot.lotId);
-    const revealedTotalUnits = truth !== undefined ? truth.physicalTotalUnits : lot.observedTotalUnits;
-    const revealedAtHour =
-      truth !== undefined && truth.countRevealedHour !== undefined
-        ? truth.countRevealedHour
-        : (options.expectedConfirmationHours?.get(lot.lotId) ?? defaultConfirmationHour);
-    targetedRevealedCounts.push({
-      lotId: lot.lotId,
-      revealedTotalUnits,
-      revealedAtHour,
-    });
-  }
-
-  const targetedPlan = planWithVerification({
-    asOfHour: scenario.asOfHour,
-    dispatchCutoffHour,
-    ...(scenario.staleThresholdHours !== undefined
-      ? { staleThresholdHours: scenario.staleThresholdHours }
-      : {}),
-    defaultConfirmationHour,
     alwaysConfirm: false,
-    facilities: scenario.facilities,
-    medicines: scenario.medicines,
-    observedLots: scenario.observedLots,
-    routes: scenario.routes,
-    requests,
-    ...(scenario.reserveRules !== undefined ? { reserveRules: scenario.reserveRules } : {}),
-    hourlyDemand: reserveHourlyDemand,
-    defaultProtectionWindowHours,
-    ...(options.expectedConfirmationHours !== undefined
-      ? { expectedConfirmationHours: options.expectedConfirmationHours }
-      : {}),
-    revealedCounts: targetedRevealedCounts,
-    precomputedPrePlan: targetedPrePlan,
-    precomputedContext: sharedContext,
+    selectCheckedLotIds: (prePlan) => new Set(prePlan.rankedChecks.map((c) => c.lotId)),
   });
-
   const targetedResult = finalizePolicyRun({
     policy: 'targeted-verification',
     scenario,
@@ -937,10 +892,10 @@ export function evaluatePairedPolicies(
     reserveHourlyDemandByPair,
     worldTruthList,
     truthByLotId,
-    allocation: targetedPlan.finalAllocation,
-    verification: targetedPlan,
-    verificationCount: targetedCheckedLotIds.size,
-    extraReasons: targetedPlan.reasons,
+    allocation: targetedRun.plan.finalAllocation,
+    verification: targetedRun.plan,
+    verificationCount: targetedRun.checkedLotIds.size,
+    extraReasons: targetedRun.plan.reasons,
     defaultProtectionWindowHours,
     procurementConfig,
   });
