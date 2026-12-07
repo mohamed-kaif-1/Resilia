@@ -4,6 +4,7 @@ import {
   createNameLookup,
   formatEvidencePairs,
   formatReasonPlainLabel,
+  isObservedLotStale,
 } from '../utils/presentation';
 
 export function VerificationPage() {
@@ -33,6 +34,16 @@ export function VerificationPage() {
     scenario.observedLots.find((l) => l.lotId === selectedVerificationLotId) ??
     scenario.observedLots[0] ??
     null;
+
+  const targetLotStale = targetLot
+    ? isObservedLotStale(
+        targetLot.lotId,
+        Math.max(0, scenario.asOfHour - targetLot.countTimestampHour),
+        new Set(verification.staleLotIds),
+        scenario.staleThresholdHours,
+        targetLot.verificationRequired,
+      )
+    : false;
 
   const preAlloc = preRevealState.activeAllocation;
   const postAlloc = dashboardState.activeAllocation;
@@ -89,22 +100,32 @@ export function VerificationPage() {
           </p>
         </div>
 
-        <span
-          className={
-            hourError !== null
-              ? 'status-chip status-critical'
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+          {targetLot && (
+            <span
+              className={targetLotStale ? 'status-chip status-warn' : 'status-chip status-neutral'}
+              data-testid="target-lot-freshness"
+            >
+              {targetLotStale ? 'Count needs updating' : 'Fresh count (optional check)'}
+            </span>
+          )}
+          <span
+            className={
+              hourError !== null
+                ? 'status-chip status-critical'
+                : draftTimingTimely
+                  ? 'status-chip status-success'
+                  : 'status-chip status-critical'
+            }
+            data-testid="cutoff-timeliness-badge"
+          >
+            {hourError !== null
+              ? 'Invalid arrival hour'
               : draftTimingTimely
-                ? 'status-chip status-success'
-                : 'status-chip status-critical'
-          }
-          data-testid="cutoff-timeliness-badge"
-        >
-          {hourError !== null
-            ? 'Invalid arrival hour'
-            : draftTimingTimely
-              ? `Timely (h${parsedHour} ≤ h${dispatchCutoffHour} cutoff)`
-              : `After cutoff (h${parsedHour} > h${dispatchCutoffHour})`}
-        </span>
+                ? `Timely (h${parsedHour} ≤ h${dispatchCutoffHour} cutoff)`
+                : `After cutoff (h${parsedHour} > h${dispatchCutoffHour})`}
+          </span>
+        </div>
       </header>
 
       <section className="surface-card" aria-labelledby="verification-controls-heading">

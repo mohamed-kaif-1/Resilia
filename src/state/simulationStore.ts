@@ -88,7 +88,7 @@ export interface SimulationContextValue {
   readonly compareVerificationPlans: () => boolean;
   readonly dashboardState: DashboardSimulationState;
   readonly preRevealState: DashboardSimulationState;
-  readonly benchmarkReport: PolicyBenchmarkReport;
+  readonly benchmarkReport: PolicyBenchmarkReport | null;
   readonly statusAnnouncement: string;
 }
 

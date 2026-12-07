@@ -7,6 +7,9 @@ import {
   derivePrimaryShortageCase,
   findDefaultPairKey,
   formatReasonPlainLabel,
+  isObservedLotStale,
+  summarizeFacilityOverview,
+  summarizeMedicineByFacility,
 } from '../../src/utils/presentation';
 
 describe('UI routing and presentation state helpers', () => {
@@ -107,6 +110,53 @@ describe('UI routing and presentation state helpers', () => {
     const simSummary = derivePrimaryShortageCase(simState, defaultKey);
     expect(simSummary.totalShortagePairs).toBe(2);
     expect(simSummary.firstShortageHour).toBe(24);
+  });
+
+  it('separates recorded, committed, confirmed transferable, and verification-pending stock cleanly', () => {
+    const def = createGoldenScenario('confirmed_surplus');
+    const preState = evaluateDashboardScenario(
+      def.scenario,
+      def.category,
+      { revealMode: 'pre-reveal' },
+      def.options ?? {},
+    );
+    const inv = summarizeMedicineByFacility(preState, 'X');
+    const rowB = inv.facilityRows.find((r) => r.facility.facilityId === 'B')!;
+    const rowC = inv.facilityRows.find((r) => r.facility.facilityId === 'C')!;
+    expect(rowB.recordedUnits).toBe(90);
+    expect(rowB.confirmedTransferableUnits).toBe(0);
+    expect(rowB.needsVerificationUnits).toBe(90);
+    expect(rowB.firstOutdatedLotId).toBe('LOT-B1');
+    expect(rowC.confirmedTransferableUnits).toBe(12);
+    expect(rowC.needsVerificationUnits).toBe(0);
+
+    const overviewLines = summarizeFacilityOverview(preState);
+    expect(overviewLines.find((l) => l.facilityId === 'B')?.summaryLine).toContain(
+      'stock count needs updating',
+    );
+    expect(overviewLines.find((l) => l.facilityId === 'C')?.summaryLine).toBe(
+      '12 confirmed stock',
+    );
+
+    // Committed-only donor & zero-stock facility on no_feasible_donor
+    const noDonor = PAIRED_BENCHMARK_SCENARIOS.find(
+      (item) => item.scenario.scenarioId === 'no_feasible_donor',
+    )!;
+    const noDonorState = evaluateDashboardScenario(
+      noDonor.scenario,
+      noDonor.category,
+      { revealMode: 'pre-reveal' },
+      noDonor.options ?? {},
+    );
+    const noDonorInv = summarizeMedicineByFacility(noDonorState, 'X');
+    const depotC = noDonorInv.facilityRows.find((r) => r.facility.facilityId === 'C')!;
+    expect(depotC.recordedUnits).toBe(15);
+    expect(depotC.committedUnits).toBe(15);
+    expect(depotC.confirmedTransferableUnits).toBe(0);
+
+    expect(isObservedLotStale('LOT-X', 5, new Set(), 12, false)).toBe(false);
+    expect(isObservedLotStale('LOT-X', 12, new Set(), 12, false)).toBe(true);
+    expect(isObservedLotStale('LOT-X', 0, new Set(['LOT-X']), 12, false)).toBe(true);
   });
 
   it('maps technical reason codes to plain-language labels', () => {

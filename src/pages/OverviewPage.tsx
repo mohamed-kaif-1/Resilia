@@ -1,7 +1,11 @@
 import { useSimulation } from '../state/simulationStore';
 import { routeHref } from '../state/router';
 import { facilityMedicineKey } from '../domain/types';
-import { createNameLookup, derivePrimaryShortageCase } from '../utils/presentation';
+import {
+  createNameLookup,
+  derivePrimaryShortageCase,
+  summarizeFacilityOverview,
+} from '../utils/presentation';
 
 export function OverviewPage() {
   const {
@@ -49,42 +53,7 @@ export function OverviewPage() {
     onNextAction = () => navigate('transfers');
   }
 
-  // Build dynamic per-facility summary without hardcoding Clinic A / Hub B / Depot C
-  const staleSet = new Set(verification.staleLotIds);
-  const facilitySummaries = scenario.facilities.map((facility) => {
-    const facilityShortages = shortagePairs.filter((p) => p.facilityId === facility.facilityId);
-    const facilityLots = scenario.observedLots.filter((l) => l.facilityId === facility.facilityId);
-    const recordedTotal = facilityLots.reduce((sum, lot) => sum + lot.observedTotalUnits, 0);
-    const confirmedTotal = facilityLots
-      .filter((lot) => !staleSet.has(lot.lotId) && lot.verificationRequired !== true)
-      .reduce((sum, lot) => sum + Math.max(0, lot.observedTotalUnits - lot.committedUnits), 0);
-    const needsCheckUnits = facilityLots
-      .filter((lot) => staleSet.has(lot.lotId) || lot.verificationRequired === true)
-      .reduce((sum, lot) => sum + Math.max(0, lot.observedTotalUnits - lot.committedUnits), 0);
-
-    let summaryLine: string;
-    if (facilityShortages.length > 0 && facilityLots.length === 0) {
-      const earliest = facilityShortages[0]!;
-      summaryLine = `demand from h${earliest.firstShortageHour} (${earliest.bridgeDemandUnits} units needed)`;
-    } else if (facilityShortages.length > 0) {
-      const earliest = facilityShortages[0]!;
-      summaryLine = `demand from h${earliest.firstShortageHour}; ${recordedTotal} recorded`;
-    } else if (needsCheckUnits > 0) {
-      summaryLine = `${recordedTotal} recorded (stock count needs updating)`;
-    } else if (confirmedTotal > 0) {
-      summaryLine = `${confirmedTotal} confirmed stock`;
-    } else if (facilityLots.length > 0) {
-      summaryLine = `${recordedTotal} recorded (committed or reserved)`;
-    } else {
-      summaryLine = 'no stock on hand';
-    }
-
-    return {
-      facilityId: facility.facilityId,
-      name: facility.name,
-      summaryLine,
-    };
-  });
+  const facilitySummaries = summarizeFacilityOverview(dashboardState);
 
   const headline =
     primary.firstShortageHour === null

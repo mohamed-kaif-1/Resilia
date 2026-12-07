@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { useSimulation } from '../state/simulationStore';
-import { createNameLookup } from '../utils/presentation';
+import {
+  createNameLookup,
+  isObservedLotStale,
+  summarizeMedicineByFacility,
+} from '../utils/presentation';
 
 export function InventoryPage() {
   const {
@@ -30,74 +34,11 @@ export function InventoryPage() {
     scenario.medicines[0] ??
     null;
 
-  const medicineLots = activeMedicine
-    ? baseline.lotRiskQueue.filter((lot) => lot.medicineId === activeMedicine.medicineId)
-    : [];
+  const inventorySummary = activeMedicine
+    ? summarizeMedicineByFacility(dashboardState, activeMedicine.medicineId)
+    : { medicineLots: [], outdatedLots: [], expiringLots: [], facilityRows: [] };
 
-  const isLotStale = (lotId: string, countAgeHours: number): boolean =>
-    staleSet.has(lotId) ||
-    (scenario.staleThresholdHours !== undefined && countAgeHours >= scenario.staleThresholdHours);
-
-  const facilityRows = activeMedicine
-    ? scenario.facilities.map((facility) => {
-        const lots = medicineLots.filter((lot) => lot.facilityId === facility.facilityId);
-        let recordedUnits = 0;
-        let committedUnits = 0;
-        let confirmedTransferableUnits = 0;
-        let needsVerificationUnits = 0;
-        let expiringUnits = 0;
-        let firstOutdatedLotId: string | null = null;
-
-        for (const lot of lots) {
-          recordedUnits += lot.observedTotalUnits;
-          committedUnits += lot.committedUnits;
-          const availableAboveCommitted = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
-          const stale = isLotStale(lot.lotId, lot.countAgeHours);
-          if (stale) {
-            needsVerificationUnits += availableAboveCommitted;
-            if (firstOutdatedLotId === null) {
-              firstOutdatedLotId = lot.lotId;
-            }
-          } else {
-            confirmedTransferableUnits += availableAboveCommitted;
-          }
-          const simSummary = summaryByLot.get(lot.lotId);
-          const waste = simSummary?.expiredWasteUnits ?? lot.projectedWasteUnits;
-          if (lot.expiresWithinHorizon || waste > 0) {
-            expiringUnits += waste > 0 ? waste : availableAboveCommitted;
-          }
-        }
-
-        const pairProjection = baseline.byFacilityMedicine.find(
-          (p) =>
-            p.facilityId === facility.facilityId && p.medicineId === activeMedicine.medicineId,
-        );
-        const bridgeNeedUnits =
-          pairProjection && pairProjection.firstShortageHour !== null
-            ? pairProjection.bridgeDemandUnits
-            : 0;
-
-        return {
-          facility,
-          lotCount: lots.length,
-          recordedUnits,
-          committedUnits,
-          confirmedTransferableUnits,
-          needsVerificationUnits,
-          expiringUnits,
-          firstOutdatedLotId,
-          bridgeNeedUnits,
-          firstShortageHour: pairProjection?.firstShortageHour ?? null,
-        };
-      })
-    : [];
-
-  const outdatedLots = medicineLots.filter((lot) => isLotStale(lot.lotId, lot.countAgeHours));
-  const expiringLots = medicineLots.filter((lot) => {
-    const simSummary = summaryByLot.get(lot.lotId);
-    const activeWaste = simSummary?.expiredWasteUnits ?? lot.projectedWasteUnits;
-    return lot.expiresWithinHorizon || activeWaste > 0;
-  });
+  const { medicineLots, outdatedLots, expiringLots, facilityRows } = inventorySummary;
 
   return (
     <div data-testid="page-inventory" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -160,7 +101,12 @@ export function InventoryPage() {
                 const isSelected = activeMedicine?.medicineId === med.medicineId;
                 const medLots = baseline.lotRiskQueue.filter((l) => l.medicineId === med.medicineId);
                 const medStaleCount = medLots.filter((l) =>
-                  isLotStale(l.lotId, l.countAgeHours),
+                  isObservedLotStale(
+                    l.lotId,
+                    l.countAgeHours,
+                    staleSet,
+                    scenario.staleThresholdHours,
+                  ),
                 ).length;
 
                 return (
@@ -348,7 +294,12 @@ export function InventoryPage() {
                         </thead>
                         <tbody>
                           {medicineLots.map((lot) => {
-                            const stale = isLotStale(lot.lotId, lot.countAgeHours);
+                            const stale = isObservedLotStale(
+                              lot.lotId,
+                              lot.countAgeHours,
+                              staleSet,
+                              scenario.staleThresholdHours,
+                            );
                             const lotSim = summaryByLot.get(lot.lotId);
                             const activeWaste = lotSim?.expiredWasteUnits ?? lot.projectedWasteUnits;
                             return (

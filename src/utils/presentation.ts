@@ -1,5 +1,5 @@
 import type { DashboardSimulationState } from '../domain/engine';
-import type { FacilityMedicineProjection } from '../domain/projection';
+import type { FacilityMedicineProjection, LotRiskItem } from '../domain/projection';
 import {
   facilityMedicineKey,
   type DecisionReasonCode,
@@ -53,6 +53,19 @@ export function formatEvidencePairs(
   return Object.entries(evidence)
     .map(([key, value]) => `${key}=${String(value)}`)
     .join(', ');
+}
+
+export function isObservedLotStale(
+  lotId: string,
+  countAgeHours: number,
+  staleLotIds: ReadonlySet<string>,
+  staleThresholdHours: number | undefined,
+  verificationRequired?: boolean,
+): boolean {
+  if (verificationRequired === true || staleLotIds.has(lotId)) {
+    return true;
+  }
+  return staleThresholdHours !== undefined && countAgeHours >= staleThresholdHours;
 }
 
 export function findDefaultPairKey(pairs: readonly FacilityMedicineProjection[]): string {
@@ -137,5 +150,171 @@ export function derivePrimaryShortageCase(
     confirmedUnits,
     remainingUnmetUnits,
     totalShortagePairs: shortagePairs.length,
+  };
+}
+
+export interface FacilityOverviewLine {
+  readonly facilityId: string;
+  readonly name: string;
+  readonly summaryLine: string;
+}
+
+export function summarizeFacilityOverview(
+  state: DashboardSimulationState,
+): readonly FacilityOverviewLine[] {
+  const { scenario, baseline, verification } = state;
+  const staleSet = new Set(verification.staleLotIds);
+  const shortagePairs = baseline.byFacilityMedicine.filter((p) => p.firstShortageHour !== null);
+
+  return scenario.facilities.map((facility) => {
+    const facilityShortages = shortagePairs.filter((p) => p.facilityId === facility.facilityId);
+    const facilityLots = scenario.observedLots.filter((l) => l.facilityId === facility.facilityId);
+    let recordedTotal = 0;
+    let confirmedTotal = 0;
+    let needsCheckUnits = 0;
+
+    for (const lot of facilityLots) {
+      recordedTotal += lot.observedTotalUnits;
+      const aboveCommitted = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
+      const countAge = Math.max(0, scenario.asOfHour - lot.countTimestampHour);
+      if (
+        isObservedLotStale(
+          lot.lotId,
+          countAge,
+          staleSet,
+          scenario.staleThresholdHours,
+          lot.verificationRequired,
+        )
+      ) {
+        needsCheckUnits += aboveCommitted;
+      } else {
+        confirmedTotal += aboveCommitted;
+      }
+    }
+
+    let summaryLine: string;
+    if (facilityShortages.length > 0 && facilityLots.length === 0) {
+      const earliest = facilityShortages[0]!;
+      summaryLine = `demand from h${earliest.firstShortageHour} (${earliest.bridgeDemandUnits} units needed)`;
+    } else if (facilityShortages.length > 0) {
+      const earliest = facilityShortages[0]!;
+      summaryLine = `demand from h${earliest.firstShortageHour}; ${recordedTotal} recorded`;
+    } else if (needsCheckUnits > 0) {
+      summaryLine = `${recordedTotal} recorded (stock count needs updating)`;
+    } else if (confirmedTotal > 0) {
+      summaryLine = `${confirmedTotal} confirmed stock`;
+    } else if (facilityLots.length > 0) {
+      summaryLine = `${recordedTotal} recorded (committed or reserved)`;
+    } else {
+      summaryLine = 'no stock on hand';
+    }
+
+    return {
+      facilityId: facility.facilityId,
+      name: facility.name,
+      summaryLine,
+    };
+  });
+}
+
+export interface FacilityMedicineInventoryRow {
+  readonly facility: Facility;
+  readonly lotCount: number;
+  readonly recordedUnits: number;
+  readonly committedUnits: number;
+  readonly confirmedTransferableUnits: number;
+  readonly needsVerificationUnits: number;
+  readonly expiringUnits: number;
+  readonly firstOutdatedLotId: string | null;
+  readonly bridgeNeedUnits: number;
+  readonly firstShortageHour: number | null;
+}
+
+export interface MedicineInventorySummary {
+  readonly medicineLots: readonly LotRiskItem[];
+  readonly outdatedLots: readonly LotRiskItem[];
+  readonly expiringLots: readonly LotRiskItem[];
+  readonly facilityRows: readonly FacilityMedicineInventoryRow[];
+}
+
+export function summarizeMedicineByFacility(
+  state: DashboardSimulationState,
+  medicineId: string,
+): MedicineInventorySummary {
+  const { scenario, baseline, verification, simulation } = state;
+  const staleSet = new Set(verification.staleLotIds);
+  const summaryByLot = new Map(simulation.lotSummaries.map((item) => [item.lotId, item]));
+  const medicineLots = baseline.lotRiskQueue.filter((lot) => lot.medicineId === medicineId);
+
+  const facilityRows: FacilityMedicineInventoryRow[] = scenario.facilities.map((facility) => {
+    const lots = medicineLots.filter((lot) => lot.facilityId === facility.facilityId);
+    let recordedUnits = 0;
+    let committedUnits = 0;
+    let confirmedTransferableUnits = 0;
+    let needsVerificationUnits = 0;
+    let expiringUnits = 0;
+    let firstOutdatedLotId: string | null = null;
+
+    for (const lot of lots) {
+      recordedUnits += lot.observedTotalUnits;
+      committedUnits += lot.committedUnits;
+      const availableAboveCommitted = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
+      const stale = isObservedLotStale(
+        lot.lotId,
+        lot.countAgeHours,
+        staleSet,
+        scenario.staleThresholdHours,
+      );
+      if (stale) {
+        needsVerificationUnits += availableAboveCommitted;
+        if (firstOutdatedLotId === null) {
+          firstOutdatedLotId = lot.lotId;
+        }
+      } else {
+        confirmedTransferableUnits += availableAboveCommitted;
+      }
+      const simSummary = summaryByLot.get(lot.lotId);
+      const waste = simSummary?.expiredWasteUnits ?? lot.projectedWasteUnits;
+      if (lot.expiresWithinHorizon || waste > 0) {
+        expiringUnits += waste > 0 ? waste : availableAboveCommitted;
+      }
+    }
+
+    const pairProjection = baseline.byFacilityMedicine.find(
+      (p) => p.facilityId === facility.facilityId && p.medicineId === medicineId,
+    );
+    const bridgeNeedUnits =
+      pairProjection && pairProjection.firstShortageHour !== null
+        ? pairProjection.bridgeDemandUnits
+        : 0;
+
+    return {
+      facility,
+      lotCount: lots.length,
+      recordedUnits,
+      committedUnits,
+      confirmedTransferableUnits,
+      needsVerificationUnits,
+      expiringUnits,
+      firstOutdatedLotId,
+      bridgeNeedUnits,
+      firstShortageHour: pairProjection?.firstShortageHour ?? null,
+    };
+  });
+
+  const outdatedLots = medicineLots.filter((lot) =>
+    isObservedLotStale(lot.lotId, lot.countAgeHours, staleSet, scenario.staleThresholdHours),
+  );
+  const expiringLots = medicineLots.filter((lot) => {
+    const simSummary = summaryByLot.get(lot.lotId);
+    const activeWaste = simSummary?.expiredWasteUnits ?? lot.projectedWasteUnits;
+    return lot.expiresWithinHorizon || activeWaste > 0;
+  });
+
+  return {
+    medicineLots,
+    outdatedLots,
+    expiringLots,
+    facilityRows,
   };
 }

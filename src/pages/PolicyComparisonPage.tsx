@@ -100,17 +100,19 @@ export function PolicyComparisonPage() {
     };
   });
 
-  const tieScenarios = benchmarkReport.scenarioComparisons.filter((item) => {
-    const t = item.resultsByPolicy['targeted-verification'].metrics;
-    const l = item.resultsByPolicy['ledger-only'].metrics;
-    const a = item.resultsByPolicy['always-confirm'].metrics;
-    return (
-      t.unmetUnits === l.unmetUnits &&
-      t.realizedReserveBreaches === l.realizedReserveBreaches &&
-      t.unmetUnits === a.unmetUnits &&
-      t.verificationCount === a.verificationCount
-    );
-  });
+  const tieScenarios = benchmarkReport
+    ? benchmarkReport.scenarioComparisons.filter((item) => {
+        const t = item.resultsByPolicy['targeted-verification'].metrics;
+        const l = item.resultsByPolicy['ledger-only'].metrics;
+        const a = item.resultsByPolicy['always-confirm'].metrics;
+        return (
+          t.unmetUnits === l.unmetUnits &&
+          t.realizedReserveBreaches === l.realizedReserveBreaches &&
+          t.unmetUnits === a.unmetUnits &&
+          t.verificationCount === a.verificationCount
+        );
+      })
+    : [];
 
   return (
     <div data-testid="page-comparison" style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -311,7 +313,7 @@ export function PolicyComparisonPage() {
         </details>
       </section>
 
-      {showSuite && (
+      {showSuite && benchmarkReport && (
         <section
           className="surface-card"
           aria-labelledby="benchmark-suite-heading"

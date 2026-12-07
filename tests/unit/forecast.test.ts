@@ -182,4 +182,34 @@ describe('Demand forecasting, anti-leakage rolling validation, and hourly split'
     const first24Sum = hourlyDemand.slice(0, 24).reduce((s, e) => s + e.demandUnits, 0);
     expect(first24Sum).toBe(30);
   });
+
+  it('supports multi-day rolling-origin validation (evaluatedHorizonDays > 1) without future leakage', () => {
+    const baseValues = Array.from({ length: 28 }, (_, i) => 12 + (i % 7) * 3);
+    const baseForecast = generateFacilityMedicineForecast('A', 'X', makeHistory(baseValues), {
+      forecastDays: 3,
+      evaluatedHorizonDays: 3,
+    });
+
+    // Mutate final held-back days dramatically; selection metrics and selected model must stay identical
+    const mutated = [...baseValues];
+    mutated[25] = 5000;
+    mutated[26] = 5000;
+    mutated[27] = 5000;
+    const mutatedForecast = generateFacilityMedicineForecast('A', 'X', makeHistory(mutated), {
+      forecastDays: 3,
+      evaluatedHorizonDays: 3,
+    });
+
+    expect(baseForecast.validation.status).toBe('validated');
+    expect(baseForecast.validation.selectedModel).toBe('seasonal-naive');
+    expect(mutatedForecast.validation.selectedModel).toBe(baseForecast.validation.selectedModel);
+    expect(mutatedForecast.validation.trailingAverageSelectionMae).toBe(
+      baseForecast.validation.trailingAverageSelectionMae,
+    );
+    expect(mutatedForecast.validation.seasonalNaiveSelectionMae).toBe(
+      baseForecast.validation.seasonalNaiveSelectionMae,
+    );
+    expect(mutatedForecast.validation.qBand).toBe(baseForecast.validation.qBand);
+    expect(mutatedForecast.validation.heldOutMae).toBeGreaterThan(baseForecast.validation.heldOutMae!);
+  });
 });

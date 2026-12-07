@@ -1,7 +1,10 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { evaluateDashboardScenario, type DashboardOverrides } from '../domain/engine';
-import { runPairedBenchmarkSuite } from '../domain/engine';
-import type { PairedScenarioDefinition } from '../domain/policies';
+import {
+  evaluateDashboardScenario,
+  runPairedBenchmarkSuite,
+  type DashboardOverrides,
+} from '../domain/engine';
+import type { PairedScenarioDefinition, PolicyBenchmarkReport } from '../domain/policies';
 import { facilityMedicineKey } from '../domain/types';
 import { PAIRED_BENCHMARK_SCENARIOS } from '../fixtures/scenarios';
 import { findDefaultPairKey } from '../utils/presentation';
@@ -123,6 +126,15 @@ function computeInitialSelection(scenarioId: string): {
   return { entry, pairKey, medicineId, lotDefaults };
 }
 
+let cachedBenchmarkReport: PolicyBenchmarkReport | null = null;
+
+function getBenchmarkReportLazily(): PolicyBenchmarkReport {
+  if (cachedBenchmarkReport === null) {
+    cachedBenchmarkReport = runPairedBenchmarkSuite(PAIRED_BENCHMARK_SCENARIOS);
+  }
+  return cachedBenchmarkReport;
+}
+
 export function SimulationProvider({ children }: { readonly children: ReactNode }) {
   const [currentRoute, navigate] = useAppRoute();
 
@@ -162,13 +174,10 @@ export function SimulationProvider({ children }: { readonly children: ReactNode 
       evaluateDashboardScenario(
         activeEntry.definition.scenario,
         activeEntry.definition.category,
-        {
-          revealMode: 'pre-reveal',
-          ...(selectedVerificationLotId !== null ? { targetLotId: selectedVerificationLotId } : {}),
-        },
+        { revealMode: 'pre-reveal' },
         activeEntry.definition.options ?? {},
       ),
-    [activeEntry, selectedVerificationLotId],
+    [activeEntry],
   );
 
   const dashboardState = useMemo(() => {
@@ -189,7 +198,8 @@ export function SimulationProvider({ children }: { readonly children: ReactNode 
     );
   }, [activeEntry, appliedSnapshot, preRevealState]);
 
-  const benchmarkReport = useMemo(() => runPairedBenchmarkSuite(PAIRED_BENCHMARK_SCENARIOS), []);
+  const benchmarkReport =
+    currentRoute === 'comparison' ? getBenchmarkReportLazily() : cachedBenchmarkReport;
 
   const hasCalculated = appliedSnapshot.revealMode === 'post-reveal';
   const isComparisonOutdated =
