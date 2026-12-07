@@ -342,7 +342,7 @@ export function AppShell({
                   are connected.
                 </p>
                 <p className="sim-popover-meta tabular-nums">
-                  Origin h0 · Current hour h{asOfHour} · Horizon {horizonHours}h · Dispatch cutoff h
+                  Origin h0 · Decision h{asOfHour} · Horizon {horizonHours}h · Dispatch cutoff h
                   {dispatchCutoffHour}
                 </p>
               </div>
@@ -356,7 +356,7 @@ export function AppShell({
           <nav aria-label="Pages">{renderNavLinks('nav')}</nav>
           <div className="sidebar-footer tabular-nums">
             <p className="sidebar-meta-line">
-              Origin h0 · Now h{asOfHour} ({horizonHours}h)
+              Origin h0 · Decision h{asOfHour} ({horizonHours}h)
             </p>
             <p className="sidebar-meta-line">Dispatch cutoff h{dispatchCutoffHour}</p>
           </div>

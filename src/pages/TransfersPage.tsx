@@ -54,7 +54,9 @@ export function TransfersPage() {
             {activeAllocation.totalAllocatedUnits} units proposed ·{' '}
             {activeAllocation.totalRemainingUnmetUnits} units remaining unmet need
             {hasCalculated && appliedSnapshot.targetLotId
-              ? ` · Updated after ${appliedSnapshot.targetLotId} check (${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
+              ? appliedSnapshot.confirmationHour > scenario.asOfHour
+                ? ` · Hypothetical future plan from h${scenario.asOfHour} (if ${appliedSnapshot.targetLotId} confirms ${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
+                : ` · Updated after ${appliedSnapshot.targetLotId} check (${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
               : ' · Original pre-verification snapshot'}
           </p>
         </div>
@@ -240,7 +242,9 @@ export function TransfersPage() {
                               <p style={{ margin: 0, fontSize: '14px', color: 'var(--ink-secondary)' }}>
                                 <strong>Why proposed:</strong>{' '}
                                 {proposal.confirmed
-                                  ? 'Confirmed stock satisfies donor reserve protection, route storage compatibility, and post-arrival shelf-life checks.'
+                                  ? hasCalculated && proposal.dispatchHour > scenario.asOfHour
+                                    ? `Hypothetical dispatch scheduled at h${proposal.dispatchHour} once simulated verification completes at h${proposal.dispatchHour}, satisfying donor reserve protection, route storage compatibility, and post-arrival shelf-life checks.`
+                                    : 'Confirmed stock satisfies donor reserve protection, route storage compatibility, and post-arrival shelf-life checks.'
                                   : 'Pending verification.'}
                               </p>
                             </div>

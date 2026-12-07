@@ -63,25 +63,31 @@ export function VerificationPage() {
     compareVerificationPlans();
   };
 
-  // Concise plain-language explanation of the after-verification result
+  // Concise plain-language explanation of the simulated after-verification result
   const buildComparisonExplanation = (): string => {
     const outcomes = verification.revealedCountOutcomes;
     const lateOutcome = outcomes.find((o) => !o.timely);
     if (lateOutcome) {
       if (cutoffAlreadyPassed) {
-        return `Current hour h${scenario.asOfHour} is already past the h${dispatchCutoffHour} dispatch cutoff, so Donor ${lookup.facilityName(lateOutcome.donorFacilityId)} stock could not be dispatched in time.`;
+        return `Decision hour h${scenario.asOfHour} is already past the h${dispatchCutoffHour} dispatch cutoff, so Donor ${lookup.facilityName(lateOutcome.donorFacilityId)} stock could not be dispatched in time.`;
       }
-      return `Confirmation arrived at h${lateOutcome.revealedAtHour}, after the h${dispatchCutoffHour} dispatch cutoff. Donor ${lookup.facilityName(lateOutcome.donorFacilityId)} stock could not be dispatched in time, so confirmed fallback transfers remain active.`;
-    }
-    if (allocatedDelta > 0) {
-      return `Confirmed count arrived before the h${dispatchCutoffHour} cutoff and increased confirmed allocation by ${allocatedDelta} units while reducing remaining unmet need by ${Math.abs(unmetDelta)} units.`;
-    }
-    if (allocatedDelta < 0) {
-      return `Confirmed count was lower than recorded stock, adjusting allocation by ${allocatedDelta} units while protecting donor reserves.`;
+      return `Simulated check arrives at h${lateOutcome.revealedAtHour}, after the h${dispatchCutoffHour} dispatch cutoff. Donor ${lookup.facilityName(lateOutcome.donorFacilityId)} stock could not be dispatched in time, so confirmed fallback transfers remain active.`;
     }
     const timelyOutcome = outcomes.find((o) => o.timely);
+    const horizonQualifier =
+      timelyOutcome && timelyOutcome.revealedAtHour > scenario.asOfHour
+        ? `Hypothetical future check at h${timelyOutcome.revealedAtHour} (before the h${dispatchCutoffHour} cutoff; evaluated from decision hour h${scenario.asOfHour})`
+        : timelyOutcome
+          ? `Simulated check at h${timelyOutcome.revealedAtHour} (within the h${dispatchCutoffHour} cutoff)`
+          : 'Simulated check';
+    if (allocatedDelta > 0) {
+      return `${horizonQualifier} increases projected confirmed allocation by ${allocatedDelta} units while reducing remaining unmet need by ${Math.abs(unmetDelta)} units.`;
+    }
+    if (allocatedDelta < 0) {
+      return `${horizonQualifier} is lower than recorded stock, adjusting projected allocation by ${allocatedDelta} units while protecting donor reserves.`;
+    }
     if (timelyOutcome) {
-      return `Confirmation arrived in time at h${timelyOutcome.revealedAtHour}, but the transfer plan did not change (${postAlloc.totalAllocatedUnits} units allocated, ${postAlloc.totalRemainingUnmetUnits} units remaining unmet need).`;
+      return `${horizonQualifier} leaves the transfer plan unchanged (${postAlloc.totalAllocatedUnits} units allocated, ${postAlloc.totalRemainingUnmetUnits} units remaining unmet need).`;
     }
     return 'Active allocation unchanged under current constraints.';
   };

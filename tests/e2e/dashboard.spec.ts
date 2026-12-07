@@ -124,7 +124,8 @@ test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
     await expect(page.getByTestId('proposals-table')).toContainText('XFER-002');
     await expect(page.getByTestId('transfer-details-XFER-001')).toContainText('h 4');
     await expect(page.getByTestId('transfer-details-XFER-001')).toContainText('h 12');
-    await expect(page.locator('.sidebar-desktop')).toContainText('Origin h0 · Now h0');
+    await expect(page.getByTestId('page-transfers')).toContainText('Hypothetical future plan from h0');
+    await expect(page.locator('.sidebar-desktop')).toContainText('Origin h0 · Decision h0');
 
     await page.getByTestId('nav-procurement').click();
     await expect(page.getByTestId('procurement-bridge-gap')).toHaveText('13 units');

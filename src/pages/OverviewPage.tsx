@@ -182,7 +182,9 @@ export function OverviewPage() {
               <span className="field-hint tabular-nums">
                 Dispatch cutoff: h{dispatchCutoffHour}
                 {hasCalculated && appliedSnapshot.targetLotId
-                  ? ` · Active from ${appliedSnapshot.targetLotId} check (${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
+                  ? appliedSnapshot.confirmationHour > scenario.asOfHour
+                    ? ` · Hypothetical future plan from h${scenario.asOfHour} (if ${appliedSnapshot.targetLotId} confirms ${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
+                    : ` · Updated from ${appliedSnapshot.targetLotId} check (${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
                   : ''}
                 {primary.totalShortagePairs > 1
                   ? ` · ${primary.totalShortagePairs} shortage cases in scenario`
