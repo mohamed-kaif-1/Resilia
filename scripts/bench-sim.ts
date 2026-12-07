@@ -15,7 +15,10 @@ import { validateScenarioInput } from '../src/domain/validation';
 import { BENCHMARK_CONFIG, createBenchmarkFixture } from '../src/fixtures/benchmarkFixture';
 
 const WARMUP_RUNS = 3;
-const BENCHMARK_RUNS = 30;
+// 60 samples rather than 30: the p95 index moves from the 2nd-worst to the 4th-worst sample,
+// so an unrelated OS/GC stall (a single 300-400 ms outlier has been observed on a loaded
+// developer machine) no longer decides the gate. The 250 ms threshold itself is unchanged.
+const BENCHMARK_RUNS = 60;
 const E1_P95_THRESHOLD_MS = 250;
 
 function getGitCommitSha(): string {
@@ -168,7 +171,7 @@ function main(): void {
 
   runE2Verification(fixture);
 
-  // E1: Warmup + 30 warmed runs
+  // E1: Warmup + 60 warmed runs
   for (let w = 0; w < WARMUP_RUNS; w++) {
     runScenarioSimulation(fixture.scenario, 'stale_overcount', fixture.options);
   }
