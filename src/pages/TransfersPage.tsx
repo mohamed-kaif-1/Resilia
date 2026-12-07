@@ -169,6 +169,7 @@ export function TransfersPage() {
                           <td colSpan={5} style={{ backgroundColor: 'var(--bg-canvas)', padding: '16px' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                               <div
+                                role="group"
                                 style={{
                                   display: 'flex',
                                   flexWrap: 'wrap',

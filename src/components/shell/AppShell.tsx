@@ -110,6 +110,7 @@ export function AppShell({
   const [simInfoOpen, setSimInfoOpen] = useState(false);
   const simPopoverId = useId();
   const simContainerRef = useRef<HTMLDivElement>(null);
+  const simToggleRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
@@ -122,7 +123,7 @@ export function AppShell({
     if (!simInfoOpen) {
       return;
     }
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: globalThis.MouseEvent) => {
       if (simContainerRef.current && !simContainerRef.current.contains(event.target as Node)) {
         setSimInfoOpen(false);
       }
@@ -130,6 +131,9 @@ export function AppShell({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setSimInfoOpen(false);
+        requestAnimationFrame(() => {
+          simToggleRef.current?.focus();
+        });
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -151,6 +155,13 @@ export function AppShell({
     if (!drawerOpen) {
       return;
     }
+    const desktopQuery = window.matchMedia('(min-width: 961px)');
+    const onViewportChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setDrawerOpen(false);
+      }
+    };
+    desktopQuery.addEventListener('change', onViewportChange);
     drawerCloseRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -183,6 +194,7 @@ export function AppShell({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      desktopQuery.removeEventListener('change', onViewportChange);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [drawerOpen]);
@@ -315,6 +327,7 @@ export function AppShell({
 
           <div className="sim-disclosure" ref={simContainerRef}>
             <button
+              ref={simToggleRef}
               type="button"
               className="sim-pill"
               aria-expanded={simInfoOpen}
@@ -329,7 +342,7 @@ export function AppShell({
             {simInfoOpen && (
               <div
                 id={simPopoverId}
-                role="region"
+                role="note"
                 aria-label="Simulation notice"
                 className="sim-popover"
                 data-testid="simulation-info-panel"

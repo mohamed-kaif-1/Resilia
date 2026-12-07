@@ -194,7 +194,7 @@ export function OverviewPage() {
           </div>
         </section>
 
-        <aside className="surface-muted" aria-labelledby="sources-summary-heading">
+        <section className="surface-muted" aria-labelledby="sources-summary-heading">
           <h2 id="sources-summary-heading">Sources</h2>
           <ul
             style={{
@@ -289,7 +289,7 @@ export function OverviewPage() {
               </a>
             </li>
           </ul>
-        </aside>
+        </section>
       </div>
     </div>
   );

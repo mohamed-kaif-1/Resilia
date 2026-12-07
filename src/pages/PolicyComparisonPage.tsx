@@ -77,17 +77,9 @@ export function PolicyComparisonPage() {
   });
 
   const tieScenarios = benchmarkReport
-    ? benchmarkReport.scenarioComparisons.filter((item) => {
-        const t = item.resultsByPolicy['targeted-verification'].metrics;
-        const l = item.resultsByPolicy['ledger-only'].metrics;
-        const a = item.resultsByPolicy['always-confirm'].metrics;
-        return (
-          t.unmetUnits === l.unmetUnits &&
-          t.realizedReserveBreaches === l.realizedReserveBreaches &&
-          t.unmetUnits === a.unmetUnits &&
-          t.verificationCount === a.verificationCount
-        );
-      })
+    ? benchmarkReport.scenarioComparisons.filter((item) =>
+        item.gainsAndLosses.every((delta) => delta.outcome === 'tie'),
+      )
     : [];
 
   return (
@@ -328,7 +320,11 @@ export function PolicyComparisonPage() {
                       <td className="tabular-nums">{agg.totalRealizedReserveBreaches}</td>
                       <td className="tabular-nums">{agg.totalExpiryWasteUnits}</td>
                       <td className="tabular-nums">{agg.totalVerificationCount}</td>
-                      <td>{agg.allConserved ? 'Yes (10/10)' : 'No'}</td>
+                      <td>
+                        {agg.allConserved
+                          ? `Yes (${benchmarkReport.scenarioComparisons.length}/${benchmarkReport.scenarioComparisons.length})`
+                          : 'No'}
+                      </td>
                     </tr>
                   );
                 })}

@@ -204,6 +204,7 @@ export function ProcurementPage() {
                       type="button"
                       className="btn btn-subtle"
                       data-testid="procurement-to-transfers"
+                      aria-label={`Review transfers for earlier gap (${facName} ${medName})`}
                       onClick={() => navigate('transfers')}
                     >
                       Review transfers for earlier gap →

@@ -1,7 +1,7 @@
 # RESILIA — Verification & Adjudication Evidence
 
-**UI Redesign Status:** Seven-page Warm Ivory interface (`Overview`, `Forecasts`, `Inventory`, `Verification`, `Transfers`, `Procurement`, `Policy Comparison`) connected to the pure TypeScript domain engine (`src/domain/*.ts`), integrated with RESILIA brand assets and `vercel.json` HTTP security headers.  
-**Release Status:** Deployed live at `https://resilia-health.vercel.app/` from public GitHub `main` (`https://github.com/mohamed-kaif-1/Resilia.git`).
+**UI & Hardening Status:** Seven-page Warm Ivory interface (`Overview`, `Forecasts`, `Inventory`, `Verification`, `Transfers`, `Procurement`, `Policy Comparison`) connected to the pure TypeScript domain engine (`src/domain/*.ts`), integrated with RESILIA brand assets, React `ErrorBoundary` fallback, domain/UI boundary guards, and strict `vercel.json` HTTP security headers.  
+**Branch & Release Status:** Verified locally on branch `hardening/final-submission` (based on `0aa24a1`). Public GitHub `main` (`https://github.com/mohamed-kaif-1/Resilia.git`) is currently deployed at `https://resilia-health.vercel.app/`; the `hardening/final-submission` updates are not yet pushed to `main` or live on Vercel.
 
 ---
 
@@ -22,7 +22,7 @@
 
 | Feature | Implementation Modules | Automated Tests |
 | --- | --- | --- |
-| **Shared shell, routing & state** | `src/state/router.ts`, `src/state/SimulationContext.tsx`, `src/state/simulationStore.ts`, `src/components/shell/AppShell.tsx` | `tests/unit/ui-state.test.ts`, `tests/e2e/dashboard.spec.ts`, `tests/e2e/a11y-perf.spec.ts` |
+| **Shared shell, routing & state** | `src/App.tsx`, `src/state/router.ts`, `src/state/SimulationContext.tsx`, `src/state/simulationStore.ts`, `src/components/shell/AppShell.tsx` | `tests/unit/ui-state.test.ts`, `tests/e2e/dashboard.spec.ts`, `tests/e2e/a11y-perf.spec.ts` |
 | **Page 1: Overview (case-first)** | `src/pages/OverviewPage.tsx`, `src/utils/presentation.ts` | `tests/unit/ui-state.test.ts`, `tests/e2e/dashboard.spec.ts` |
 | **Page 2: Forecasts (chart-first)** | `src/domain/forecast.ts`, `src/domain/projection.ts`, `src/pages/ForecastsPage.tsx` | `tests/unit/forecast.test.ts`, `tests/unit/projection.test.ts`, `tests/e2e/dashboard.spec.ts` |
 | **Page 3: Inventory (medicine workspace)** | `src/domain/inventory.ts`, `src/domain/projection.ts`, `src/pages/InventoryPage.tsx` | `tests/unit/inventory.test.ts`, `tests/unit/invariants.test.ts`, `tests/e2e/dashboard.spec.ts` |
@@ -30,27 +30,29 @@
 | **Page 5: Transfers (expandable routes)** | `src/domain/eligibility.ts`, `src/domain/reserve.ts`, `src/domain/allocation.ts`, `src/pages/TransfersPage.tsx` | `tests/unit/eligibility.test.ts`, `tests/unit/reserve.test.ts`, `tests/unit/allocation.test.ts`, `tests/e2e/dashboard.spec.ts` |
 | **Page 6: Procurement (timing-first)** | `src/domain/procurement.ts`, `src/pages/ProcurementPage.tsx` | `tests/unit/procurement.test.ts`, `tests/e2e/dashboard.spec.ts` |
 | **Page 7: Policy Comparison** | `src/domain/policies.ts`, `src/domain/engine.ts`, `src/pages/PolicyComparisonPage.tsx` | `tests/unit/policies.test.ts`, `tests/e2e/dashboard.spec.ts` |
+| **Security headers, bounds & hardening** | `vercel.json`, `src/App.tsx`, `src/domain/types.ts`, `src/domain/validation.ts`, `src/domain/procurement.ts`, `src/domain/inventory.ts`, `src/domain/reserve.ts`, `src/domain/allocation.ts`, `src/state/simulationStore.ts` | `tests/unit/security-hardening.test.ts`, `tests/unit/ui-state.test.ts`, `tests/e2e/a11y-perf.spec.ts` |
 
 ---
 
 ## 3. Verified Quality Gates
 
 ### Build, Typecheck, Lint & Coverage (`npm run verify`)
-- `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`): 0 errors.
-- `npm run lint` (`eslint .`): 0 errors, 0 warnings.
-- `npm run test:coverage`: 14 test files passed, **69 / 69 tests passed**, 0 skipped/todo; 100% line and branch coverage across all 5 T1 critical modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`; `src/domain/*.ts` overall `95.28%` stmts, `87.45%` branches, `98.81%` funcs, `95.14%` lines).
-- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `108.80 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
-- `npm run bench`: E1 warmed `p95 = 128.878 ms <= 250 ms` on the 20-facility / 10-medicine / 336h / 3-policy fixture; E2 cold run (`295.327 ms`), `deepStrictEqual` determinism, and `BOUND_EXCEEDED` checks passed.
+- `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`): Passed (`0` errors).
+- `npm run lint` (`eslint .`): Passed (`0` errors, `0` warnings).
+- `npm run test:coverage`: Passed across **15 test files** (**85 / 85 tests passed**, 0 skipped/todo); **100% lines & branches** verified across all 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `src/domain/*.ts` overall `96.11%` stmts, `89.15%` branches, `98.82%` funcs, `96%` lines.
+- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `110.27 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
+- `npm run bench`: `E2` cold `578–860 ms` (`conserved=true`, `deepStrictEqual` determinism and bounds rejection checks passed); `E1` 30-run warmed `p95 = 187.8 ms` on an idle host on the 20-facility / 10-medicine / 336h / 3-policy fixture. Baseline `0aa24a1` measured `179.4 ms` p95 idle and `168.0–299.7 ms` under load when interleaved with the hardened branch; the `<= 250 ms` gate is host-load sensitive on both branches. The `Float64Array` overflow fix costs ~9% on `E1` medians (`188.1 ms` -> `205.1 ms`, mean of five interleaved A/B runs); see *Benchmark measurement conditions* in [README](../README.md).
 
 ### Accessibility, Responsive Widths & End-to-End Browser Verification (`npm run test:e2e`)
-- **11 / 11** Playwright Chromium tests passed with zero uncaught `pageerror`s and zero `console.error`s:
-  - Cross-page state persistence, browser Back/Forward, direct hash-route loading, scenario switching, Reset, brand asset loading, and `RESILIA home` keyboard navigation.
+- **13 / 13** Playwright Chromium tests passed with `0` console/page errors:
+  - Cross-page state persistence, browser Back/Forward, direct hash-route loading, scenario switching, Reset, brand asset loading, `RESILIA home` keyboard navigation, and dynamic `document.title` across all 7 routes.
   - Before-and-after verification snapshot stability, live count/hour validation, and outdated-result flagging when editing inputs without recalculating.
   - Inventory search, empty states, batch details, and direct link from outdated stock to Verification.
   - Expandable disclosures across Forecasts, Inventory, Transfers, Procurement, and Policy Comparison (including `Trade-off` classification).
-  - `@axe-core/playwright` (`0` violations across **all severities**: minor, moderate, serious, critical) and zero horizontal overflow (`scrollWidth <= innerWidth`) across all 7 pages at **`1366x900`**, **`768x1024`**, **`640x450`**, and **`320x640`** (reflow), plus `0px` horizontal overflow checked under `200%` CSS zoom (`style.zoom = 2` on `1280x800`).
+  - `@axe-core/playwright` (`0` violations across **all severities**: minor, moderate, serious, critical) across all 7 pages at **`1366x900`**, **`768x1024`**, **`640x450`**, and **`320x640`** (reflow) plus expanded disclosures, simulation popover, validation error state, and benchmark panel; zero horizontal overflow (`scrollWidth <= innerWidth`), including `0px` horizontal overflow under `200%` CSS zoom (`style.zoom = 2` on `1280x800`).
+  - Strict `vercel.json` CSP route-interception check across all 7 routes and interactive states with `0` violations and `0` console/page errors.
   - Mobile navigation drawer Tab/Shift+Tab focus trap, background `inert`, `Escape` focus return, and keyboard-only navigation with visible `:focus-visible` outlines (`#25221E` on `#FAF8F3` = 14.92:1 contrast).
-  - `E3` cold-cache local usability median **`290.56 ms <= 2000 ms`** across 5 fresh browser contexts.
+  - `E3` cold-cache local usability median **`452.0 ms <= 2000 ms`** (host-load dependent; `429.7–466.2 ms` observed across runs).
 
 ### Contrast Verification (WCAG 2.1)
 - `#25221E` on `#FAF8F3`: **14.92:1** (`#25221E` on `#F0EBE3`: **13.34:1**)
@@ -60,8 +62,11 @@
 
 ---
 
-## 4. Security & Submission Hygiene
+## 4. Security Hardening & Submission Hygiene
 
-- Zero external API calls, telemetry, secrets, or real patient data in `src/`. `npm audit` and `npm audit --omit=dev` both reported 0 known vulnerabilities.
-- `resilia-kit/` and `RESILIA-Antigravity-Build-Kit.zip` remain excluded locally in `.git/info/exclude` and untracked in Git.
-- Public repository verified on GitHub (`visibility: public`, `1` branch `main`, `< 1 MB` total tracked tree).
+- **HTTP security headers (`vercel.json`):** Enforces `Strict-Transport-Security` (`max-age=63072000; includeSubDomains; preload`, matched to the platform default observed on the live deployment so deploying cannot weaken it), `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `X-Permitted-Cross-Domain-Policies`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and a strict `Content-Security-Policy` without `'unsafe-inline'` or `data:`.
+- **Runtime header status:** The live deployment currently serves the pre-hardening policy (`style-src 'self' 'unsafe-inline'`, `img-src 'self' data:`). Enforcement of the hardened policy in production is **unverified** until this branch is deployed; local verification uses Playwright response interception of the exact `vercel.json` value (`tests/e2e/a11y-perf.spec.ts`).
+- **Runtime & domain boundary guards:** Adds a React `ErrorBoundary` fallback in `src/App.tsx`, domain input/numeric upper bounds (`MAX_QUANTITY`, `MAX_HOUR_VALUE`, `MAX_PROTECTION_WINDOW_HOURS`, `MAX_RESERVE_RULES`) paired with `Float64Array` demand accumulation, `planProcurement` finite/integer guards, strict ASCII integer UI validation, and `tests/unit/security-hardening.test.ts`.
+- **Data & dependency posture:** Zero external API calls, telemetry, secrets, or real patient data in `src/`.
+- **Local hygiene:** `resilia-kit/` and `RESILIA-Antigravity-Build-Kit.zip` remain excluded locally in `.git/info/exclude` and untracked in Git.
+- **Branch state:** `hardening/final-submission` (based on `0aa24a1`) is verified locally and has not yet been pushed to `main` or deployed to Vercel production.

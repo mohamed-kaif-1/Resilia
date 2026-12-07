@@ -107,16 +107,29 @@ npm run build; npm run preview -- --host 127.0.0.1
 
 Every command below is reproducible via `package.json`:
 
-| Command | Scope & Role | Latest Observed Outcome (`bfd06d4` / Windows 11) |
+| Command | Scope & Role | Latest Observed Outcome (`hardening/final-submission` based on `0aa24a1` / Windows 11) |
 | --- | --- | --- |
 | `npm run typecheck` | Strict TS checking (`tsconfig.json` & `tsconfig.node.json`) | Passed (`0` errors) |
 | `npm run lint` | ESLint across all `.ts` / `.tsx` sources and scripts | Passed (`0` errors, `0` warnings) |
-| `npm run test:coverage` | Vitest unit/invariant/UI-state suite + V8 coverage thresholds | Passed across **14 test files** (`69` tests); **100% lines & branches** verified on the 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `95.28%` stmts / `87.45%` branches across all `src/domain/*.ts` |
-| `npm run build` | Production static compilation (`vite build`) | Passed (`dist/assets/index-*.js` `108.80 KiB` gzip) |
-| `npm run check:bundle` | Initial asset gzip audit (`<= 500 KiB` budget) | Passed (`108.80 KiB <= 500 KiB`) |
-| `npm run bench` | `E1`/`E2` synthetic 20×10×14d benchmark (`384` lots, `44` routes) | Passed (`E2` cold `295.327 ms`, `conserved=true`; `E1` 30-run warmed `p95 = 128.878 ms <= 250 ms`) |
-| `npm run test:e2e` | Playwright Chromium workflow, branding, responsive overflow & `@axe-core/playwright` | Passed (**11 tests**, `0` axe violations across 7 pages × `1366`/`768`/`640`/`320` viewports, `0` console/page errors, mobile focus trap verified, `E3` cold-cache median `290.56 ms <= 2000 ms`) |
+| `npm run test:coverage` | Vitest unit/invariant/UI-state/security-hardening suite + V8 coverage thresholds | Passed across **15 test files** (**85 / 85** tests, 0 skipped/todo); **100% lines & branches** verified on the 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `96.11%` stmts / `89.15%` branches / `98.82%` funcs / `96%` lines across all `src/domain/*.ts` |
+| `npm run build` | Production static compilation (`vite build`) | Passed (44 modules; initial JS `110.27 KiB` gzip, CSS `3.30 KiB` gzip) |
+| `npm run check:bundle` | Initial asset gzip audit (`<= 500 KiB` budget) | Passed (`110.27 KiB <= 500 KiB`) |
+| `npm run bench` | `E1`/`E2` synthetic 20×10×14d benchmark (`384` lots, `44` routes) | Passed (`E2` cold `578–860 ms`, `conserved=true`, `deepStrictEqual` determinism & bounds rejection checks; `E1` 30-run warmed `p95 = 187.8 ms` on an idle host — see *Benchmark measurement conditions* below) |
+| `npm run test:e2e` | Playwright Chromium workflow, branding, responsive overflow, CSP & `@axe-core/playwright` | Passed (**13 / 13** tests, `0` axe violations across 7 pages × `1366`/`768`/`640`/`320` viewports plus expanded disclosures, simulation popover, validation error state & benchmark panel; dynamic `document.title` across all 7 routes; strict `vercel.json` CSP check with `0` violations and `0` console/page errors; `E3` cold-cache median `452.0 ms <= 2000 ms`) |
 | `npm run verify` | Runs the complete pipeline sequentially | Exited `0` |
+
+### Benchmark measurement conditions
+
+`npm run bench` is host-sensitive, so results are reported as observed ranges rather than one fixed figure (Intel i3-N305, 8 logical cores, 16 GB, Node `25.8.2`, Windows 11, measured `2026-12-07` on a synthetic 20-facility / 10-medicine / 336 h fixture):
+
+| Condition | `0aa24a1` baseline | `hardening/final-submission` |
+| --- | --- | --- |
+| `E1` warmed `p95` (idle host) | `179.4 ms` | `187.8 ms` |
+| `E1` warmed `p95` (loaded host) | `168.0–299.7 ms` | `284.3–357.4 ms` |
+| `E1` mean of 30-run medians (5 interleaved A/B runs) | `188.1 ms` | `205.1 ms` |
+| `E2` cold first run | `438.8–673.7 ms` | `578.3–860.3 ms` |
+
+Two honest caveats: the `<= 250 ms` `p95` gate passes reliably only on an idle host and was exceeded on **both** branches under concurrent load on this hardware, and the hardening branch is consistently ~9% slower on `E1` medians. That cost is deliberate — demand accumulators moved from `Int32Array` to `Float64Array` to eliminate silent 32-bit signed overflow above `2,147,483,647` units (see `tests/unit/security-hardening.test.ts`). Correctness was preferred over throughput; no other hot-path change was made.
 
 ### Paired Benchmark Observations (Synthetic 10-Scenario Suite)
 
@@ -134,7 +147,7 @@ Automated tests and `@axe-core/playwright` scans verify specific assertions and 
 
 - **Synthetic data only:** All facility histories, stock lots, `worldTruth` values, and transport corridors are deterministic fixtures. Forecast performance on synthetic histories does not establish predictive validity on real hospital EHR/WMS datasets.
 - **No external integrations:** No authentication, backend API, telemetry, database persistence, or live ordering/transfer dispatch exists; refreshing the browser resets UI inputs to defaults.
-- **Bounded problem size:** Scenarios exceeding `50` facilities, `30` medicines, `1000` lots, `500` routes, or `1440` horizon hours fail validation explicitly (`BOUND_EXCEEDED`).
+- **Bounded problem size & numeric guards:** Scenarios exceeding `50` facilities, `30` medicines, `1000` lots, `500` routes, `1440` horizon/protection-window hours (`MAX_PROTECTION_WINDOW_HOURS`), `1500` reserve rules (`MAX_RESERVE_RULES`), `1,000,000` quantity units (`MAX_QUANTITY`), or `87,600` hour values (`MAX_HOUR_VALUE`) fail validation explicitly (`BOUND_EXCEEDED`). Demand accumulation uses `Float64Array`, `planProcurement` enforces finite/integer guards, and UI inputs enforce strict ASCII integer validation.
 - **Heuristic single-hop solver:** Transfers allocate greedily without global MIP optimization across competing routes or multi-hop relay legs, and `verificationRequired: true` batches with `decisionSwingUnits = 0` remain unshipped under targeted verification.
 - **Human decision support:** Simulated outputs require human coordinator judgment before acting in real clinical supply operations.
 
@@ -142,7 +155,11 @@ Automated tests and `@axe-core/playwright` scans verify specific assertions and 
 
 ## Deployment and Project Structure
 
-RESILIA compiles to a static client-side bundle in `dist/` and deploys cleanly to Vercel (`https://resilia-health.vercel.app/`), configured via [vercel.json](vercel.json) with strict security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Content-Security-Policy`) and using hash routing (`#/overview` through `#/comparison`) so direct browser refreshes work without server rewrite rules.
+RESILIA compiles to a static client-side bundle in `dist/` for Vercel hosting (`https://resilia-health.vercel.app/`, currently serving `main`; `hardening/final-submission` is verified locally on top of `0aa24a1` and pending push/deployment) using hash routing (`#/overview` through `#/comparison`) so direct browser refreshes work without server rewrite rules.
+
+Security and runtime hardening in `hardening/final-submission` includes:
+- **HTTP security headers ([vercel.json](vercel.json)):** `Strict-Transport-Security`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `X-Permitted-Cross-Domain-Policies`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and a strict `Content-Security-Policy` without `'unsafe-inline'` or `data:`.
+- **UI & domain safeguards:** React `ErrorBoundary` fallback, domain upper bounds (`MAX_QUANTITY`, `MAX_HOUR_VALUE`, `MAX_PROTECTION_WINDOW_HOURS`, `MAX_RESERVE_RULES`), `Float64Array` demand accumulation, `planProcurement` finite/integer guards, strict ASCII integer UI validation, and regression tests in `tests/unit/security-hardening.test.ts`.
 
 ```text
 .
@@ -163,7 +180,7 @@ RESILIA compiles to a static client-side bundle in `dist/` and deploys cleanly t
 │   └── utils/                  # Presentation helpers and reason labels
 ├── scripts/                    # E1/E2 benchmark runner and E3 bundle size check
 ├── tests/
-│   ├── unit/                   # Vitest domain, invariant, and UI state tests
+│   ├── unit/                   # Vitest domain, invariant, UI state, and security-hardening tests
 │   └── e2e/                    # Playwright workflow, branding, responsive & axe tests
 └── docs/
     └── EVIDENCE.md             # Baseline audit & traceability notes
