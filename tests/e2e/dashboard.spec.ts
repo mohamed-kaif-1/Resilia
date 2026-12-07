@@ -254,10 +254,17 @@ test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
     await page.getByTestId('procurement-to-transfers').click();
     await expect(page.getByTestId('page-transfers')).toBeVisible();
 
-    // Policy Comparison route: active findings + expandable table + benchmark suite
+    // Policy Comparison route: active findings + Trade-off clarity + expandable table + benchmark suite
     await page.goto('/#/comparison');
     await expect(page.getByTestId('page-comparison')).toBeVisible();
     await expect(page.getByTestId('policy-deltas-list')).toContainText('Compared with');
+
+    await page.getByTestId('comparison-scenario-select').selectOption('limited_surplus');
+    await expect(page.getByTestId('policy-deltas-list')).toContainText('Trade-off');
+    await expect(page.getByTestId('policy-deltas-list')).toContainText('1 fewer donor reserve breach');
+    await expect(page.getByTestId('policy-deltas-list')).toContainText('13 more unmet units');
+    await expect(page.getByTestId('policy-deltas-list')).toContainText('1 additional stock check');
+    await expect(page.getByTestId('policy-deltas-list')).toContainText('Priority ranking');
 
     await page.getByTestId('policy-full-results-disclosure').locator('summary').click();
     await expect(page.getByTestId('policy-comparison-table').locator('tbody tr')).toHaveCount(3);

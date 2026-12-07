@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { PolicyId } from '../domain/policies';
+import type { PolicyComparisonLabel, PolicyId } from '../domain/policies';
 import { useSimulation } from '../state/simulationStore';
 
 const POLICY_LABELS: Readonly<Record<PolicyId, string>> = {
@@ -20,48 +20,30 @@ const POLICY_ORDER: readonly PolicyId[] = [
   'targeted-verification',
 ];
 
-function formatDeltaSentence(
-  baselineLabel: string,
-  unmetDelta: number,
-  breachDelta: number,
-  checkDelta: number,
-  wasteDelta: number,
-  summary: string,
-): string {
-  const parts: string[] = [];
-  if (checkDelta !== 0) {
-    parts.push(
-      checkDelta < 0
-        ? `${Math.abs(checkDelta)} ${Math.abs(checkDelta) === 1 ? 'fewer check' : 'fewer checks'}`
-        : `${checkDelta} extra ${checkDelta === 1 ? 'check' : 'checks'}`,
-    );
-  } else {
-    parts.push('same check count');
+function comparisonBadgeClass(label: PolicyComparisonLabel): string {
+  switch (label) {
+    case 'benefit':
+      return 'status-chip status-success';
+    case 'trade-off':
+      return 'status-chip status-warn';
+    case 'disadvantage':
+      return 'status-chip status-critical';
+    case 'tie':
+      return 'status-chip status-neutral';
   }
+}
 
-  if (unmetDelta !== 0) {
-    parts.push(
-      unmetDelta < 0
-        ? `${Math.abs(unmetDelta)} fewer unmet units`
-        : `${unmetDelta} more unmet units`,
-    );
-  } else {
-    parts.push('same unmet demand');
+function comparisonBadgeText(label: PolicyComparisonLabel): string {
+  switch (label) {
+    case 'benefit':
+      return 'Benefit';
+    case 'trade-off':
+      return 'Trade-off';
+    case 'disadvantage':
+      return 'Disadvantage';
+    case 'tie':
+      return 'Tie';
   }
-
-  if (breachDelta < 0) {
-    parts.push(`${Math.abs(breachDelta)} fewer donor reserve breaches`);
-  } else if (breachDelta > 0) {
-    parts.push(`${breachDelta} more donor reserve breaches`);
-  }
-
-  if (wasteDelta < 0) {
-    parts.push(`${Math.abs(wasteDelta)} fewer expired units`);
-  } else if (wasteDelta > 0) {
-    parts.push(`${wasteDelta} more expired units`);
-  }
-
-  return `Compared with ${baselineLabel}: ${parts.join(', ')}. (${summary})`;
 }
 
 export function PolicyComparisonPage() {
@@ -88,15 +70,9 @@ export function PolicyComparisonPage() {
 
     return {
       key: `${delta.baselinePolicy}->${delta.candidatePolicy}`,
-      outcome: delta.outcome,
-      sentence: formatDeltaSentence(
-        baselineLabel,
-        delta.unmetDelta,
-        delta.realizedBreachDelta,
-        delta.verificationCountDelta,
-        delta.expiryWasteDelta,
-        delta.summary,
-      ),
+      comparisonLabel: delta.comparisonLabel,
+      priorityRationale: delta.priorityRationale,
+      sentence: `Compared with ${baselineLabel}: ${delta.summary}`,
     };
   });
 
@@ -188,22 +164,13 @@ export function PolicyComparisonPage() {
           {findings.map((finding) => (
             <li key={finding.key} className="tabular-nums">
               <span
-                className={
-                  finding.outcome === 'gain'
-                    ? 'status-chip status-success'
-                    : finding.outcome === 'loss'
-                      ? 'status-chip status-critical'
-                      : 'status-chip status-neutral'
-                }
+                className={comparisonBadgeClass(finding.comparisonLabel)}
                 style={{ marginRight: '8px' }}
               >
-                {finding.outcome === 'gain'
-                  ? 'Benefit'
-                  : finding.outcome === 'loss'
-                    ? 'Disadvantage'
-                    : 'Tie'}
+                {comparisonBadgeText(finding.comparisonLabel)}
               </span>
-              <span>{finding.sentence}</span>
+              <span>{finding.sentence}</span>{' '}
+              <span className="field-hint">({finding.priorityRationale})</span>
             </li>
           ))}
         </ul>
@@ -371,7 +338,7 @@ export function PolicyComparisonPage() {
 
           <div className="equal-split">
             <div className="surface-muted">
-              <h3 style={{ marginBottom: '8px' }}>Where targeted verification helps</h3>
+              <h3 style={{ marginBottom: '8px' }}>Priority ranking: where targeted verification ranks ahead</h3>
               {benchmarkReport.gainsSummary.length === 0 ? (
                 <p className="field-hint" style={{ margin: 0 }}>
                   No gains recorded.
@@ -387,7 +354,7 @@ export function PolicyComparisonPage() {
 
             <div className="surface-muted">
               <h3 style={{ marginBottom: '8px' }}>
-                Where targeted verification trails or adds no benefit
+                Priority ranking: where targeted verification trails or ties
               </h3>
               {benchmarkReport.lossesSummary.length === 0 && tieScenarios.length === 0 ? (
                 <p className="field-hint" style={{ margin: 0 }}>
@@ -455,20 +422,8 @@ export function PolicyComparisonPage() {
                           </td>
                           <td>
                             {vsLedger ? (
-                              <span
-                                className={
-                                  vsLedger.outcome === 'gain'
-                                    ? 'status-chip status-success'
-                                    : vsLedger.outcome === 'loss'
-                                      ? 'status-chip status-critical'
-                                      : 'status-chip status-neutral'
-                                }
-                              >
-                                {vsLedger.outcome === 'gain'
-                                  ? 'Benefit'
-                                  : vsLedger.outcome === 'loss'
-                                    ? 'Disadvantage'
-                                    : 'Tie'}
+                              <span className={comparisonBadgeClass(vsLedger.comparisonLabel)}>
+                                {comparisonBadgeText(vsLedger.comparisonLabel)}
                               </span>
                             ) : (
                               '—'

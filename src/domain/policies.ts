@@ -87,6 +87,8 @@ export interface PolicyRunResult {
   readonly verification: VerificationPlanResult | null;
 }
 
+export type PolicyComparisonLabel = 'benefit' | 'trade-off' | 'disadvantage' | 'tie';
+
 export interface PolicyDeltaSummary {
   readonly baselinePolicy: PolicyId;
   readonly candidatePolicy: PolicyId;
@@ -94,7 +96,11 @@ export interface PolicyDeltaSummary {
   readonly realizedBreachDelta: number;
   readonly verificationCountDelta: number;
   readonly expiryWasteDelta: number;
+  /** Unbiased multi-metric label; mixed improvement and regression produces 'trade-off'. */
+  readonly comparisonLabel: PolicyComparisonLabel;
+  /** Policy-priority ranking verdict kept separate from comparisonLabel. */
   readonly outcome: 'gain' | 'tie' | 'loss';
+  readonly priorityRationale: string;
   readonly summary: string;
 }
 
@@ -468,7 +474,52 @@ function finalizePolicyRun(params: {
   };
 }
 
-function summarizePolicyDelta(
+function formatClauseList(clauses: readonly string[]): string {
+  if (clauses.length === 0) {
+    return '';
+  }
+  if (clauses.length === 1) {
+    return clauses[0]!;
+  }
+  if (clauses.length === 2) {
+    return `${clauses[0]} and ${clauses[1]}`;
+  }
+  return `${clauses.slice(0, -1).join(', ')}, and ${clauses[clauses.length - 1]}`;
+}
+
+function capitalizeFirst(text: string): string {
+  if (text.length === 0) {
+    return text;
+  }
+  return `${text[0]!.toUpperCase()}${text.slice(1)}`;
+}
+
+function buildPriorityRationale(
+  outcome: 'gain' | 'tie' | 'loss',
+  realizedBreachDelta: number,
+  unmetDelta: number,
+): string {
+  if (realizedBreachDelta < 0 && unmetDelta > 0) {
+    return 'Priority ranking favors candidate (donor reserve protection outranks unmet units).';
+  }
+  if (realizedBreachDelta > 0 && unmetDelta < 0) {
+    return 'Priority ranking favors baseline (donor reserve protection outranks unmet units).';
+  }
+  if (outcome === 'gain') {
+    return 'Priority ranking favors candidate.';
+  }
+  if (outcome === 'loss') {
+    return 'Priority ranking favors baseline.';
+  }
+  return 'Priority ranking is tied.';
+}
+
+/**
+ * Compares candidate and baseline policy metrics.
+ * Unbiased `comparisonLabel` separates pure gains ('benefit'), mixed outcomes ('trade-off'),
+ * pure regressions ('disadvantage'), and equal metrics ('tie'), independent of priority ranking.
+ */
+export function summarizePolicyDelta(
   candidate: PolicyMetrics,
   baseline: PolicyMetrics,
 ): PolicyDeltaSummary {
@@ -477,6 +528,50 @@ function summarizePolicyDelta(
     candidate.realizedReserveBreaches - baseline.realizedReserveBreaches;
   const verificationCountDelta = candidate.verificationCount - baseline.verificationCount;
   const expiryWasteDelta = candidate.expiryWasteUnits - baseline.expiryWasteUnits;
+
+  const improvements: string[] = [];
+  const regressions: string[] = [];
+
+  if (realizedBreachDelta < 0) {
+    const n = Math.abs(realizedBreachDelta);
+    improvements.push(`${n} fewer donor reserve ${n === 1 ? 'breach' : 'breaches'}`);
+  } else if (realizedBreachDelta > 0) {
+    regressions.push(
+      `${realizedBreachDelta} more donor reserve ${realizedBreachDelta === 1 ? 'breach' : 'breaches'}`,
+    );
+  }
+
+  if (unmetDelta < 0) {
+    const n = Math.abs(unmetDelta);
+    improvements.push(`${n} fewer unmet ${n === 1 ? 'unit' : 'units'}`);
+  } else if (unmetDelta > 0) {
+    regressions.push(`${unmetDelta} more unmet ${unmetDelta === 1 ? 'unit' : 'units'}`);
+  }
+
+  if (verificationCountDelta < 0) {
+    const n = Math.abs(verificationCountDelta);
+    improvements.push(`${n} fewer stock ${n === 1 ? 'check' : 'checks'}`);
+  } else if (verificationCountDelta > 0) {
+    regressions.push(
+      `${verificationCountDelta} additional stock ${verificationCountDelta === 1 ? 'check' : 'checks'}`,
+    );
+  }
+
+  if (expiryWasteDelta < 0) {
+    const n = Math.abs(expiryWasteDelta);
+    improvements.push(`${n} fewer expired ${n === 1 ? 'unit' : 'units'}`);
+  } else if (expiryWasteDelta > 0) {
+    regressions.push(`${expiryWasteDelta} more expired ${expiryWasteDelta === 1 ? 'unit' : 'units'}`);
+  }
+
+  let comparisonLabel: PolicyComparisonLabel = 'tie';
+  if (improvements.length > 0 && regressions.length > 0) {
+    comparisonLabel = 'trade-off';
+  } else if (improvements.length > 0) {
+    comparisonLabel = 'benefit';
+  } else if (regressions.length > 0) {
+    comparisonLabel = 'disadvantage';
+  }
 
   let outcome: 'gain' | 'tie' | 'loss' = 'tie';
   if (realizedBreachDelta < 0 || (realizedBreachDelta === 0 && unmetDelta < 0)) {
@@ -491,12 +586,18 @@ function summarizePolicyDelta(
     outcome = 'gain';
   }
 
-  const summary =
-    outcome === 'gain'
-      ? `${candidate.policy} outperforms ${baseline.policy} (unmet Δ ${unmetDelta}, breaches Δ ${realizedBreachDelta}, checks Δ ${verificationCountDelta}).`
-      : outcome === 'loss'
-        ? `${candidate.policy} trails ${baseline.policy} (unmet Δ ${unmetDelta}, breaches Δ ${realizedBreachDelta}, checks Δ ${verificationCountDelta}).`
-        : `${candidate.policy} ties ${baseline.policy} across unmet demand, breaches, and check count.`;
+  const priorityRationale = buildPriorityRationale(outcome, realizedBreachDelta, unmetDelta);
+
+  let summary: string;
+  if (comparisonLabel === 'trade-off') {
+    summary = `${capitalizeFirst(formatClauseList(improvements))}, but ${formatClauseList(regressions)}.`;
+  } else if (comparisonLabel === 'benefit') {
+    summary = `${capitalizeFirst(formatClauseList(improvements))} (no metric worsened).`;
+  } else if (comparisonLabel === 'disadvantage') {
+    summary = `${capitalizeFirst(formatClauseList(regressions))} (no metric improved).`;
+  } else {
+    summary = 'Same unmet demand, donor reserve breaches, check count, and expiry waste.';
+  }
 
   return {
     baselinePolicy: baseline.policy,
@@ -505,7 +606,9 @@ function summarizePolicyDelta(
     realizedBreachDelta,
     verificationCountDelta,
     expiryWasteDelta,
+    comparisonLabel,
     outcome,
+    priorityRationale,
     summary,
   };
 }

@@ -4,7 +4,11 @@ import {
   runPairedBenchmarkSuite,
   runScenarioSimulation,
 } from '../../src/domain/engine';
-import { evaluatePairedPoliciesSuite } from '../../src/domain/policies';
+import {
+  evaluatePairedPoliciesSuite,
+  summarizePolicyDelta,
+  type PolicyMetrics,
+} from '../../src/domain/policies';
 import { MAX_SCENARIOS } from '../../src/domain/types';
 import { GOLDEN_VERIFY_BEFORE_TRANSFER } from '../../src/fixtures/golden';
 import { createGoldenScenario, PAIRED_BENCHMARK_SCENARIOS } from '../../src/fixtures/scenarios';
@@ -207,5 +211,87 @@ describe('Paired 3-policy benchmark suite across all 10 scenarios', () => {
     const oversizedSuite = Array.from({ length: MAX_SCENARIOS + 1 }, () => sample);
     expect(() => runPairedBenchmarkSuite(oversizedSuite)).toThrow(/BOUND_EXCEEDED/);
     expect(() => evaluatePairedPoliciesSuite(oversizedSuite)).toThrow(/BOUND_EXCEEDED/);
+  });
+});
+
+function buildMetrics(overrides: Partial<PolicyMetrics>): PolicyMetrics {
+  return {
+    policy: 'targeted-verification',
+    unmetUnits: 0,
+    bridgeGapUnits: 0,
+    proposedReserveBreaches: 0,
+    realizedReserveBreaches: 0,
+    expiryWasteUnits: 0,
+    verificationCount: 0,
+    allocatedUnits: 30,
+    conservationValid: true,
+    ...overrides,
+  };
+}
+
+describe('Policy comparison classification (Benefit, Trade-off, Disadvantage, Tie)', () => {
+  it('labels mixed improvements and regressions as trade-off while keeping priority ranking separate', () => {
+    const staleOvercount = runPairedBenchmarkSuite(PAIRED_BENCHMARK_SCENARIOS).scenarioComparisons.find(
+      (item) => item.scenarioId === 'stale_overcount',
+    )!;
+    const vsLedger = staleOvercount.gainsAndLosses.find(
+      (delta) => delta.baselinePolicy === 'ledger-only',
+    )!;
+
+    expect(vsLedger.realizedBreachDelta).toBe(-1);
+    expect(vsLedger.unmetDelta).toBe(13);
+    expect(vsLedger.verificationCountDelta).toBe(1);
+    expect(vsLedger.comparisonLabel).toBe('trade-off');
+    expect(vsLedger.summary).toBe(
+      '1 fewer donor reserve breach, but 13 more unmet units and 1 additional stock check.',
+    );
+    expect(vsLedger.outcome).toBe('gain');
+    expect(vsLedger.priorityRationale).toContain('reserve protection outranks unmet units');
+
+    // Also verifies trade-off when expiry waste differs alongside unmet reduction
+    const wasteTradeoff = summarizePolicyDelta(
+      buildMetrics({ policy: 'targeted-verification', unmetUnits: 5, expiryWasteUnits: 8 }),
+      buildMetrics({ policy: 'ledger-only', unmetUnits: 10, expiryWasteUnits: 2 }),
+    );
+    expect(wasteTradeoff.comparisonLabel).toBe('trade-off');
+    expect(wasteTradeoff.summary).toBe('5 fewer unmet units, but 6 more expired units.');
+  });
+
+  it('labels strictly better outcomes as benefit, strictly worse as disadvantage, and identical as tie', () => {
+    const staleOvercount = runPairedBenchmarkSuite(PAIRED_BENCHMARK_SCENARIOS).scenarioComparisons.find(
+      (item) => item.scenarioId === 'stale_overcount',
+    )!;
+    const vsAlways = staleOvercount.gainsAndLosses.find(
+      (delta) => delta.baselinePolicy === 'always-confirm',
+    )!;
+    expect(vsAlways.comparisonLabel).toBe('benefit');
+    expect(vsAlways.verificationCountDelta).toBeLessThan(0);
+    expect(vsAlways.unmetDelta).toBe(0);
+    expect(vsAlways.realizedBreachDelta).toBe(0);
+    expect(vsAlways.outcome).toBe('gain');
+
+    const accurate = runPairedBenchmarkSuite(PAIRED_BENCHMARK_SCENARIOS).scenarioComparisons.find(
+      (item) => item.scenarioId === 'accurate_stock',
+    )!;
+    const accurateVsLedger = accurate.gainsAndLosses.find(
+      (delta) => delta.baselinePolicy === 'ledger-only',
+    )!;
+    expect(accurateVsLedger.comparisonLabel).toBe('tie');
+    expect(accurateVsLedger.outcome).toBe('tie');
+
+    const disadvantage = summarizePolicyDelta(
+      buildMetrics({ policy: 'targeted-verification', verificationCount: 1, unmetUnits: 2 }),
+      buildMetrics({ policy: 'ledger-only', verificationCount: 0, unmetUnits: 0 }),
+    );
+    expect(disadvantage.comparisonLabel).toBe('disadvantage');
+    expect(disadvantage.outcome).toBe('loss');
+    expect(disadvantage.summary).toContain('2 more unmet units and 1 additional stock check');
+
+    const strictBenefit = summarizePolicyDelta(
+      buildMetrics({ policy: 'targeted-verification', realizedReserveBreaches: 0, unmetUnits: 0 }),
+      buildMetrics({ policy: 'ledger-only', realizedReserveBreaches: 2, unmetUnits: 4 }),
+    );
+    expect(strictBenefit.comparisonLabel).toBe('benefit');
+    expect(strictBenefit.outcome).toBe('gain');
   });
 });
