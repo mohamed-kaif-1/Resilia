@@ -2,12 +2,12 @@ import { AppShell } from './components/shell/AppShell';
 import { ForecastsPage } from './pages/ForecastsPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { OverviewPage } from './pages/OverviewPage';
+import { PolicyComparisonPage } from './pages/PolicyComparisonPage';
 import { ProcurementPage } from './pages/ProcurementPage';
 import { TransfersPage } from './pages/TransfersPage';
 import { VerificationPage } from './pages/VerificationPage';
 import { SimulationProvider } from './state/SimulationContext';
 import { useSimulation } from './state/simulationStore';
-import { APP_ROUTES } from './state/router';
 
 function AppRoutesView() {
   const {
@@ -19,10 +19,7 @@ function AppRoutesView() {
     resetSimulation,
     dashboardState,
     statusAnnouncement,
-    activeEntry,
   } = useSimulation();
-
-  const routeMeta = APP_ROUTES.find((item) => item.id === currentRoute) ?? APP_ROUTES[0]!;
 
   const renderPage = () => {
     switch (currentRoute) {
@@ -38,26 +35,8 @@ function AppRoutesView() {
         return <TransfersPage />;
       case 'procurement':
         return <ProcurementPage />;
-      default:
-        return (
-          <>
-            <div className="page-header">
-              <div>
-                <h1 className="page-title">{routeMeta.pageTitle}</h1>
-                <p className="page-context">
-                  Scenario: {activeEntry.option.label} ·{' '}
-                  {dashboardState.activeAllocation.totalAllocatedUnits} confirmed,{' '}
-                  {dashboardState.activeAllocation.totalRemainingUnmetUnits} remaining unmet need.
-                </p>
-              </div>
-            </div>
-            <section className="surface-card" aria-label={routeMeta.pageTitle}>
-              <p>
-                <strong>{routeMeta.pageTitle}</strong> view will be connected in the upcoming stage.
-              </p>
-            </section>
-          </>
-        );
+      case 'comparison':
+        return <PolicyComparisonPage />;
     }
   };
 
