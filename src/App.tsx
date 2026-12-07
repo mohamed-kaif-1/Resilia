@@ -2,6 +2,7 @@ import { AppShell } from './components/shell/AppShell';
 import { ForecastsPage } from './pages/ForecastsPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { OverviewPage } from './pages/OverviewPage';
+import { VerificationPage } from './pages/VerificationPage';
 import { SimulationProvider } from './state/SimulationContext';
 import { useSimulation } from './state/simulationStore';
 import { APP_ROUTES } from './state/router';
@@ -29,6 +30,8 @@ function AppRoutesView() {
         return <ForecastsPage />;
       case 'inventory':
         return <InventoryPage />;
+      case 'verification':
+        return <VerificationPage />;
       default:
         return (
           <>
