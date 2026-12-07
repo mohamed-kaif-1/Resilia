@@ -328,6 +328,22 @@ describe('Scenario validation and normalized time', () => {
     };
     expect(validateScenarioInput(tooManyDemand).issues.some((i) => i.code === 'BOUND_EXCEEDED')).toBe(true);
 
+    const tooManyDailyHistory: ScenarioInput = {
+      ...base,
+      dailyUsageHistory: Array.from({ length: MAX_DEMAND_RECORDS + 1 }, (_, i) => ({
+        facilityId: 'A',
+        medicineId: 'X',
+        dayIndex: -(i % MAX_HISTORY_DAYS) - 1,
+        observedUnits: 1,
+        stockoutCensored: false,
+      })),
+    };
+    expect(
+      validateScenarioInput(tooManyDailyHistory).issues.some(
+        (i) => i.path === 'dailyUsageHistory' && i.code === 'BOUND_EXCEEDED',
+      ),
+    ).toBe(true);
+
     const tooLongHorizon: ScenarioInput = {
       ...base,
       horizonHours: MAX_HORIZON_HOURS + 1,

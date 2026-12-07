@@ -4,6 +4,8 @@ import {
   runPairedBenchmarkSuite,
   runScenarioSimulation,
 } from '../../src/domain/engine';
+import { evaluatePairedPoliciesSuite } from '../../src/domain/policies';
+import { MAX_SCENARIOS } from '../../src/domain/types';
 import { GOLDEN_VERIFY_BEFORE_TRANSFER } from '../../src/fixtures/golden';
 import { createGoldenScenario, PAIRED_BENCHMARK_SCENARIOS } from '../../src/fixtures/scenarios';
 
@@ -198,5 +200,12 @@ describe('Paired 3-policy benchmark suite across all 10 scenarios', () => {
     const valid = createGoldenScenario('confirmed_surplus');
     const invalid = { ...valid.scenario, horizonHours: 0 };
     expect(() => runScenarioSimulation(invalid, 'golden')).toThrow(/Invalid ScenarioInput/);
+  });
+
+  it('rejects scenario suites exceeding MAX_SCENARIOS with BOUND_EXCEEDED', () => {
+    const sample = createGoldenScenario('confirmed_surplus');
+    const oversizedSuite = Array.from({ length: MAX_SCENARIOS + 1 }, () => sample);
+    expect(() => runPairedBenchmarkSuite(oversizedSuite)).toThrow(/BOUND_EXCEEDED/);
+    expect(() => evaluatePairedPoliciesSuite(oversizedSuite)).toThrow(/BOUND_EXCEEDED/);
   });
 });

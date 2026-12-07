@@ -204,6 +204,13 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
       `hourlyDemand count (${input.hourlyDemand.length}) exceeds MAX_DEMAND_RECORDS (${MAX_DEMAND_RECORDS}).`,
     );
   }
+  if (input.dailyUsageHistory.length > MAX_DEMAND_RECORDS) {
+    pushIssue(
+      'dailyUsageHistory',
+      'BOUND_EXCEEDED',
+      `dailyUsageHistory count (${input.dailyUsageHistory.length}) exceeds MAX_DEMAND_RECORDS (${MAX_DEMAND_RECORDS}).`,
+    );
+  }
 
   // Facilities
   const facilityIds = new Set<string>();

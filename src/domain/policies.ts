@@ -19,6 +19,7 @@ import {
 } from './projection';
 import { evaluateDonorReserve } from './reserve';
 import {
+  MAX_SCENARIOS,
   facilityMedicineKey,
   type DecisionReason,
   type DonorReserveRule,
@@ -895,6 +896,11 @@ function emptyAggregate(policy: PolicyId): {
 export function evaluatePairedPoliciesSuite(
   scenarios: readonly PairedScenarioDefinition[],
 ): PolicyBenchmarkReport {
+  if (scenarios.length > MAX_SCENARIOS) {
+    throw new Error(
+      `BOUND_EXCEEDED: scenarios count (${scenarios.length}) exceeds MAX_SCENARIOS (${MAX_SCENARIOS}).`,
+    );
+  }
   const scenarioComparisons: ScenarioPolicyComparison[] = [];
   const agg = {
     'ledger-only': emptyAggregate('ledger-only'),

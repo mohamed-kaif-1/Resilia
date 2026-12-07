@@ -17,6 +17,7 @@ import {
 import { planProcurement, type ProcurementPlanResult } from './procurement';
 import { projectBaselineScenario, type BaselineProjectionResult } from './projection';
 import {
+  MAX_SCENARIOS,
   facilityMedicineKey,
   type DecisionReason,
   type HourlyDemandEntry,
@@ -377,6 +378,11 @@ export function runScenarioSimulation(
 export function runPairedBenchmarkSuite(
   scenarios: readonly PairedScenarioDefinition[],
 ): PolicyBenchmarkReport {
+  if (scenarios.length > MAX_SCENARIOS) {
+    throw new Error(
+      `BOUND_EXCEEDED: scenarios count (${scenarios.length}) exceeds MAX_SCENARIOS (${MAX_SCENARIOS}).`,
+    );
+  }
   for (const def of scenarios) {
     assertValidScenarioInput(def.scenario);
   }
