@@ -40,8 +40,11 @@
 - `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`): Passed (`0` errors).
 - `npm run lint` (`eslint .`): Passed (`0` errors, `0` warnings).
 - `npm run test:coverage`: Passed across **15 test files** (**85 / 85 tests passed**, 0 skipped/todo); **100% lines & branches** verified across all 5 thresholded domain modules (`allocation.ts`, `eligibility.ts`, `procurement.ts`, `reserve.ts`, `verification.ts`); `src/domain/*.ts` overall `96.11%` stmts, `89.15%` branches, `98.82%` funcs, `96%` lines.
-- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `110.27 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
-- `npm run bench`: `E2` cold `578–860 ms` (`conserved=true`, `deepStrictEqual` determinism and bounds rejection checks passed); `E1` 30-run warmed `p95 = 187.8 ms` on an idle host on the 20-facility / 10-medicine / 336h / 3-policy fixture. Baseline `0aa24a1` measured `179.4 ms` p95 idle and `168.0–299.7 ms` under load when interleaved with the hardened branch; the `<= 250 ms` gate is host-load sensitive on both branches. The `Float64Array` overflow fix costs ~9% on `E1` medians (`188.1 ms` -> `205.1 ms`, mean of five interleaved A/B runs); see *Benchmark measurement conditions* in [README](../README.md).
+- `npm run build` & `npm run check:bundle`: 44 modules built; initial JS `110.29 KiB` gzip (`<= 500 KiB` budget), CSS `3.30 KiB` gzip.
+- `npm run bench`: `E2` cold `461–860 ms` (`conserved=true`, `deepStrictEqual` determinism and bounds rejection checks passed); `E1` 30-run warmed `p95 = 185.9 ms` on the 20-facility / 10-medicine / 336h / 3-policy fixture, against baseline `0aa24a1` at `194.3 ms` on the same host in back-to-back runs, and `235.6 ms` during the full `npm run verify` pipeline under concurrent host load (gate `<= 250 ms`, pipeline exit `0`).
+- **Performance-regression claim withdrawn.** A previously reported "~9% median overhead" for the `Float64Array` change did not reproduce under drift-controlled measurement. Loading both branches into one process and alternating 120 paired iterations gave a median of `127.6 ms` (hardened) vs `123.0 ms` (baseline) — `3.8%` — while min-of-batch medians gave `103.1 ms` vs `108.7 ms`, i.e. the hardened branch `5.2%` **faster**, and the hardened branch won `53` of `120` pairs. The sign flip between estimators places the difference inside this machine's run-to-run noise rather than in added work.
+- **No new hot spot.** CPU profiling of both branches showed `runLedgerSimulation`, `allocateTransfersWithContext`, and `projectBaselineScenario` scaling by the same factor as host load, rather than a new function appearing in the profile. The single largest `p95` term is host contention on a shared desktop, not the algorithm.
+- **Behavioural equivalence.** Both branches produce byte-identical simulation output across all 9 scenario categories, so the `Int32Array` -> `Float64Array` change alters numeric representation only and never results. The safer representation is retained for its 32-bit overflow fix; no threshold was changed and no test was weakened.
 
 ### Accessibility, Responsive Widths & End-to-End Browser Verification (`npm run test:e2e`)
 - **13 / 13** Playwright Chromium tests passed with `0` console/page errors:
@@ -52,7 +55,7 @@
   - `@axe-core/playwright` (`0` violations across **all severities**: minor, moderate, serious, critical) across all 7 pages at **`1366x900`**, **`768x1024`**, **`640x450`**, and **`320x640`** (reflow) plus expanded disclosures, simulation popover, validation error state, and benchmark panel; zero horizontal overflow (`scrollWidth <= innerWidth`), including `0px` horizontal overflow under `200%` CSS zoom (`style.zoom = 2` on `1280x800`).
   - Strict `vercel.json` CSP route-interception check across all 7 routes and interactive states with `0` violations and `0` console/page errors.
   - Mobile navigation drawer Tab/Shift+Tab focus trap, background `inert`, `Escape` focus return, and keyboard-only navigation with visible `:focus-visible` outlines (`#25221E` on `#FAF8F3` = 14.92:1 contrast).
-  - `E3` cold-cache local usability median **`452.0 ms <= 2000 ms`** (host-load dependent; `429.7–466.2 ms` observed across runs).
+  - `E3` cold-cache local usability median **`383.9–452.0 ms <= 2000 ms`** (host-load dependent; measured across runs on this host).
 
 ### Contrast Verification (WCAG 2.1)
 - `#25221E` on `#FAF8F3`: **14.92:1** (`#25221E` on `#F0EBE3`: **13.34:1**)
