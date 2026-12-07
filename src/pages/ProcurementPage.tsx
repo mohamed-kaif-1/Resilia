@@ -81,6 +81,8 @@ export function ProcurementPage() {
 
                   {!hasValidEta ? (
                     <span className="status-chip status-warn">Lead time missing</span>
+                  ) : shortageHour === null ? (
+                    <span className="status-chip status-success">No shortage remaining</span>
                   ) : plan.isLateProcurement ? (
                     <span className="status-chip status-critical" data-testid="late-procurement-badge">
                       Arrives after shortage starts
