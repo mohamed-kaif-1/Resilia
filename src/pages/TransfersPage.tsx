@@ -7,7 +7,7 @@ import {
 } from '../utils/presentation';
 
 export function TransfersPage() {
-  const { dashboardState } = useSimulation();
+  const { dashboardState, hasCalculated, appliedSnapshot } = useSimulation();
   const { scenario, activeAllocation, verification } = dashboardState;
   const lookup = createNameLookup(scenario.facilities, scenario.medicines);
   const routeById = new Map(scenario.routes.map((r) => [r.routeId, r]));
@@ -53,6 +53,9 @@ export function TransfersPage() {
           <p className="page-context tabular-nums">
             {activeAllocation.totalAllocatedUnits} units proposed ·{' '}
             {activeAllocation.totalRemainingUnmetUnits} units remaining unmet need
+            {hasCalculated && appliedSnapshot.targetLotId
+              ? ` · Updated after ${appliedSnapshot.targetLotId} check (${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
+              : ' · Original pre-verification snapshot'}
           </p>
         </div>
         <span className="page-header-note">Proposals are simulated</span>
@@ -70,9 +73,22 @@ export function TransfersPage() {
           }}
         >
           <h2 id="proposals-list-heading">Proposed transfers</h2>
-          <span className="status-chip status-neutral tabular-nums" data-testid="total-transfers-supplied">
-            {activeAllocation.totalAllocatedUnits} units total
-          </span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            <span
+              className={hasCalculated ? 'status-chip status-success' : 'status-chip status-warn'}
+              data-testid="transfers-plan-mode"
+            >
+              {hasCalculated
+                ? 'Recalculated active plan (after verification)'
+                : 'Original plan (before verification)'}
+            </span>
+            <span
+              className="status-chip status-neutral tabular-nums"
+              data-testid="total-transfers-supplied"
+            >
+              {activeAllocation.totalAllocatedUnits} units total
+            </span>
+          </div>
         </div>
 
         {activeAllocation.proposals.length === 0 ? (

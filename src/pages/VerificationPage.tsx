@@ -242,12 +242,12 @@ export function VerificationPage() {
       <div className="equal-split">
         <section className="surface-card" aria-labelledby="current-plan-heading" data-testid="before-plan-panel">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-            <h2 id="current-plan-heading">Current plan (before verification)</h2>
+            <h2 id="current-plan-heading">Original plan (before verification)</h2>
             <span
               className={!hasCalculated ? 'status-chip status-success' : 'status-chip status-neutral'}
               data-testid="before-plan-badge"
             >
-              {!hasCalculated ? 'Active plan' : 'Original snapshot'}
+              {!hasCalculated ? 'Active plan' : 'Retained for comparison'}
             </span>
           </div>
 
@@ -271,7 +271,7 @@ export function VerificationPage() {
             </dd>
           </dl>
 
-          <h3 style={{ marginBottom: '8px' }}>Transfers in current snapshot</h3>
+          <h3 style={{ marginBottom: '8px' }}>Transfers in original plan</h3>
           {preAlloc.proposals.length === 0 ? (
             <p className="field-hint" style={{ margin: 0 }}>
               No transfers allocated before verification (stale stock held).
@@ -295,7 +295,7 @@ export function VerificationPage() {
 
         <section className="surface-card" aria-labelledby="after-plan-heading" data-testid="after-plan-panel">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '14px', flexWrap: 'wrap' }}>
-            <h2 id="after-plan-heading">After verification</h2>
+            <h2 id="after-plan-heading">Recalculated active plan (after verification)</h2>
             {hasCalculated && (
               <span
                 className={

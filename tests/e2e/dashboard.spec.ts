@@ -53,6 +53,9 @@ test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
     await expect(page.getByTestId('overview-required-units')).toHaveText('30');
     await expect(page.getByTestId('overview-confirmed-units')).toHaveText('12');
     await expect(page.getByTestId('overview-unmet-units')).toHaveText('18');
+    await expect(page.getByTestId('overview-plan-mode')).toHaveText(
+      'Original plan (before verification)',
+    );
     await expect(page.getByTestId('overview-next-action-text')).toContainText('Verify');
 
     // Primary CTA jumps to Verification preserving scenario
@@ -82,6 +85,7 @@ test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
     await expect(page.getByTestId('after-unmet-units')).toContainText('0 units');
 
     // Before-verification snapshot remains stable at 12 / 18
+    await expect(page.getByTestId('before-plan-badge')).toHaveText('Retained for comparison');
     await expect(page.getByTestId('before-confirmed-units')).toHaveText('12 units');
     await expect(page.getByTestId('before-unmet-units')).toHaveText('18 units');
 
@@ -103,10 +107,16 @@ test.describe('RESILIA 7-Page Workflow & Cross-Page State E2E', () => {
 
     // Cross-page consistency check across Overview, Transfers, Procurement
     await page.getByTestId('nav-overview').click();
+    await expect(page.getByTestId('overview-plan-mode')).toHaveText(
+      'Recalculated active plan (after verification)',
+    );
     await expect(page.getByTestId('overview-confirmed-units')).toHaveText('17');
     await expect(page.getByTestId('overview-unmet-units')).toHaveText('13');
 
     await page.getByTestId('nav-transfers').click();
+    await expect(page.getByTestId('transfers-plan-mode')).toHaveText(
+      'Recalculated active plan (after verification)',
+    );
     await expect(page.getByTestId('total-transfers-supplied')).toHaveText('17 units total');
     await expect(page.getByTestId('proposals-table')).toContainText('5');
     await expect(page.getByTestId('proposals-table')).toContainText('12');

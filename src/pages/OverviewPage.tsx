@@ -15,6 +15,7 @@ export function OverviewPage() {
     navigate,
     selectVerificationLot,
     hasCalculated,
+    appliedSnapshot,
   } = useSimulation();
 
   const { scenario, baseline, verification, activeAllocation, procurementPlans, simulation } =
@@ -118,7 +119,9 @@ export function OverviewPage() {
               }
               data-testid="overview-plan-mode"
             >
-              {hasCalculated ? 'Recalculated plan active' : 'Pre-verification plan active'}
+              {hasCalculated
+                ? 'Recalculated active plan (after verification)'
+                : 'Original plan (before verification)'}
             </span>
           </div>
 
@@ -178,6 +181,9 @@ export function OverviewPage() {
               </button>
               <span className="field-hint tabular-nums">
                 Dispatch cutoff: h{dispatchCutoffHour}
+                {hasCalculated && appliedSnapshot.targetLotId
+                  ? ` · Active from ${appliedSnapshot.targetLotId} check (${appliedSnapshot.physicalCount} units at h${appliedSnapshot.confirmationHour})`
+                  : ''}
                 {primary.totalShortagePairs > 1
                   ? ` · ${primary.totalShortagePairs} shortage cases in scenario`
                   : ''}
