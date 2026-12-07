@@ -5,7 +5,12 @@ import {
   reasonResidualGap,
   reasonStaleCount,
 } from './reasons';
-import { computeMaxTransferableUnits, evaluateDonorReserve } from './reserve';
+import {
+  computeMaxTransferableUnits,
+  createTransferableWorkspace,
+  evaluateDonorReserve,
+  type TransferableWorkspace,
+} from './reserve';
 import {
   facilityMedicineKey,
   type DecisionReason,
@@ -164,6 +169,8 @@ export interface AllocationContext {
   readonly scratchPairVer: Int32Array;
   readonly cachedMaxAtVer0: Float64Array;
   cachedMaxAtVer0Window: number;
+  /** Caller-owned reuse buffer; keeps reserve computation reentrancy-safe and allocation-free. */
+  readonly transferableWorkspace: TransferableWorkspace;
   staticCandidatesByRequest?: StaticCandidateOption[][] | undefined;
   staticCandidatesAsOfHour?: number | undefined;
   staticOptionsByLotIdx?: Array<
@@ -343,6 +350,7 @@ export function prepareAllocationContext(input: {
     scratchPairVer: new Int32Array(pairReserveRules.length),
     cachedMaxAtVer0: new Float64Array(observedLots.length).fill(-1),
     cachedMaxAtVer0Window: -1,
+    transferableWorkspace: createTransferableWorkspace(),
   };
 }
 
@@ -633,7 +641,7 @@ export function allocateTransfersWithContext(
           existingTransfersByLot: allocatedFromLotByLotId,
           defaultProtectionWindowHours,
           reserveRule,
-        });
+        }, context.transferableWorkspace);
         const qty = Math.min(cap, maxTransferable);
         if (qty === 0) {
           continue;
@@ -767,8 +775,8 @@ export function allocateTransfersWithContext(
               alreadyFefoSorted: true,
               existingTransfersByLot: allocatedFromLotByLotId,
               defaultProtectionWindowHours,
-              reserveRule,
-            });
+                          reserveRule,
+          }, context.transferableWorkspace);
             cachedMaxAtVer0[opt.lotIdx] = maxTransferable;
           }
         } else {
@@ -784,7 +792,7 @@ export function allocateTransfersWithContext(
             existingTransfersByLot: allocatedFromLotByLotId,
             defaultProtectionWindowHours,
             reserveRule,
-          });
+          }, context.transferableWorkspace);
         }
 
         const qty = Math.min(cap, maxTransferable);
@@ -1015,7 +1023,7 @@ export function allocateTransfersWithContext(
           existingTransfersByLot: allocatedFromLotByLotId,
           defaultProtectionWindowHours,
           ...(reserveRule !== undefined ? { reserveRule } : {}),
-        });
+        }, context.transferableWorkspace);
 
         if (maxTransferable === 0) {
           remainingDonorReserveHeadroom.set(donorPairKey, 0);

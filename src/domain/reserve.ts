@@ -188,12 +188,33 @@ export function evaluateDonorReserve(input: DonorReserveEvaluationInput): DonorR
   };
 }
 
-const sharedScratchUnits: number[] = [];
-const sharedBaseExpiries: number[] = [];
-const sharedBaseUnits: number[] = [];
-const sharedBaseLotIds: string[] = [];
+/**
+ * Caller-owned scratch space for the max-transferable computation.
+ *
+ * Earlier revisions kept these four arrays at module scope, which made
+ * `computeMaxTransferableCore` silently non-reentrant: two interleaved or nested calls
+ * would overwrite each other's working state. The buffers are now explicit, so ownership
+ * is visible at every call site and independent computations cannot contaminate each other.
+ *
+ * Hot paths (allocation) create one workspace per allocation context and reuse it across
+ * calls, so reuse behaviour — and therefore performance — is unchanged. One-off callers get
+ * a fresh workspace via the default argument.
+ */
+export interface TransferableWorkspace {
+  baseExpiries: number[];
+  baseUnits: number[];
+  baseLotIds: string[];
+  scratchUnits: number[];
+}
 
-function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
+export function createTransferableWorkspace(): TransferableWorkspace {
+  return { baseExpiries: [], baseUnits: [], baseLotIds: [], scratchUnits: [] };
+}
+
+function computeMaxTransferableCore(
+  input: MaxTransferableLotInput,
+  workspace: TransferableWorkspace,
+): number {
   const {
     lotId,
     facilityId,
@@ -205,9 +226,7 @@ function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
     defaultProtectionWindowHours = 0,
   } = input;
 
-  const baseExpiries = sharedBaseExpiries;
-  const baseUnits = sharedBaseUnits;
-  const baseLotIds = sharedBaseLotIds;
+  const { baseExpiries, baseUnits, baseLotIds } = workspace;
   baseExpiries.length = 0;
   baseUnits.length = 0;
   baseLotIds.length = 0;
@@ -318,7 +337,7 @@ function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
     }
   }
   const targetFefoPos = baseLotIds.indexOf(lotId);
-  const scratchUnits = sharedScratchUnits;
+  const scratchUnits = workspace.scratchUnits;
 
   const isAdditionalFeasible = (additionalUnits: number): boolean => {
     for (let i = 0; i < lotCount; i++) {
@@ -373,11 +392,17 @@ function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
   return lo;
 }
 
-export function computeMaxTransferableUnits(input: MaxTransferableLotInput): number {
-  return computeMaxTransferableCore(input);
+export function computeMaxTransferableUnits(
+  input: MaxTransferableLotInput,
+  workspace: TransferableWorkspace = createTransferableWorkspace(),
+): number {
+  return computeMaxTransferableCore(input, workspace);
 }
 
-export function computeMaxTransferableForLot(input: MaxTransferableLotInput): MaxTransferableResult {
+export function computeMaxTransferableForLot(
+  input: MaxTransferableLotInput,
+  workspace: TransferableWorkspace = createTransferableWorkspace(),
+): MaxTransferableResult {
   const {
     lotId,
     facilityId,
@@ -389,7 +414,7 @@ export function computeMaxTransferableForLot(input: MaxTransferableLotInput): Ma
     defaultProtectionWindowHours = 0,
   } = input;
 
-  const maxTransferableUnits = computeMaxTransferableCore(input);
+  const maxTransferableUnits = computeMaxTransferableCore(input, workspace);
   const map = new Map<string, number>(existingTransfersByLot);
   map.set(lotId, (map.get(lotId) ?? 0) + maxTransferableUnits);
 
