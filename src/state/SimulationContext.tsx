@@ -11,10 +11,11 @@ import { findDefaultPairKey } from '../utils/presentation';
 import { useAppRoute } from './router';
 import {
   DEFAULT_SCENARIO_ID,
-  MAX_SIMULATED_COUNT,
   resolveScenarioEntry,
   SCENARIO_OPTIONS,
   SimulationContext,
+  validateCountInput,
+  validateHourInput,
   type AppliedVerificationSnapshot,
   type SelectableScenarioEntry,
   type SimulationContextValue,
@@ -63,47 +64,6 @@ function getDefaultsForLot(
       truth?.countRevealedHour ?? options?.defaultConfirmationHour ?? scenario.asOfHour,
     hasCandidateLots: true,
   };
-}
-
-function validateCountInput(
-  raw: string,
-): { readonly value: number | null; readonly error: string | null } {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { value: null, error: 'Enter a simulated stock count.' };
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-    return { value: null, error: 'Simulated stock count must be a whole number.' };
-  }
-  if (parsed < 0 || parsed > MAX_SIMULATED_COUNT) {
-    return {
-      value: null,
-      error: `Enter a count between 0 and ${MAX_SIMULATED_COUNT.toLocaleString()} units.`,
-    };
-  }
-  return { value: parsed, error: null };
-}
-
-function validateHourInput(
-  raw: string,
-  horizonHours: number,
-): { readonly value: number | null; readonly error: string | null } {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { value: null, error: 'Enter a confirmation arrival hour.' };
-  }
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-    return { value: null, error: 'Confirmation arrival hour must be a whole number.' };
-  }
-  if (parsed < 0 || parsed > horizonHours) {
-    return {
-      value: null,
-      error: `Enter an hour between 0 and ${horizonHours}.`,
-    };
-  }
-  return { value: parsed, error: null };
 }
 
 function computeInitialSelection(scenarioId: string): {

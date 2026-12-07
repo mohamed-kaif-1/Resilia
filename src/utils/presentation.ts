@@ -55,6 +55,15 @@ export function formatEvidencePairs(
     .join(', ');
 }
 
+export function buildVerificationRequiredLookup(
+  lots: readonly {
+    readonly lotId: string;
+    readonly verificationRequired?: boolean | undefined;
+  }[],
+): ReadonlyMap<string, boolean> {
+  return new Map(lots.map((lot) => [lot.lotId, lot.verificationRequired === true] as const));
+}
+
 export function isObservedLotStale(
   lotId: string,
   countAgeHours: number,
@@ -243,6 +252,7 @@ export function summarizeMedicineByFacility(
 ): MedicineInventorySummary {
   const { scenario, baseline, verification, simulation } = state;
   const staleSet = new Set(verification.staleLotIds);
+  const verificationRequiredByLotId = buildVerificationRequiredLookup(scenario.observedLots);
   const summaryByLot = new Map(simulation.lotSummaries.map((item) => [item.lotId, item]));
   const medicineLots = baseline.lotRiskQueue.filter((lot) => lot.medicineId === medicineId);
 
@@ -264,6 +274,7 @@ export function summarizeMedicineByFacility(
         lot.countAgeHours,
         staleSet,
         scenario.staleThresholdHours,
+        verificationRequiredByLotId.get(lot.lotId),
       );
       if (stale) {
         needsVerificationUnits += availableAboveCommitted;
@@ -303,7 +314,13 @@ export function summarizeMedicineByFacility(
   });
 
   const outdatedLots = medicineLots.filter((lot) =>
-    isObservedLotStale(lot.lotId, lot.countAgeHours, staleSet, scenario.staleThresholdHours),
+    isObservedLotStale(
+      lot.lotId,
+      lot.countAgeHours,
+      staleSet,
+      scenario.staleThresholdHours,
+      verificationRequiredByLotId.get(lot.lotId),
+    ),
   );
   const expiringLots = medicineLots.filter((lot) => {
     const simSummary = summaryByLot.get(lot.lotId);

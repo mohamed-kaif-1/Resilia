@@ -40,8 +40,12 @@ const ROUTE_ALIASES: Readonly<Record<string, AppRouteId>> = {
   '/policy-comparison': 'comparison',
 };
 
+export function getRouteDefinition(routeId: AppRouteId): RouteDefinition {
+  return APP_ROUTES.find((route) => route.id === routeId) ?? APP_ROUTES[0]!;
+}
+
 export function routeHref(routeId: AppRouteId): string {
-  const match = APP_ROUTES.find((route) => route.id === routeId) ?? APP_ROUTES[0]!;
+  const match = getRouteDefinition(routeId);
   return `#${match.path}`;
 }
 
@@ -50,11 +54,11 @@ export function resolveRouteFromStrings(hash: string, pathname: string): AppRout
   if (normalizedHash.length > 0) {
     const withLeadingSlash = normalizedHash.startsWith('/') ? normalizedHash : `/${normalizedHash}`;
     const cleaned = withLeadingSlash.replace(/\/+$/, '').toLowerCase() || '/';
-    return ROUTE_ALIASES[cleaned] ?? 'overview';
+    return Object.hasOwn(ROUTE_ALIASES, cleaned) ? ROUTE_ALIASES[cleaned]! : 'overview';
   }
 
   const cleanedPath = pathname.replace(/\/+$/, '').toLowerCase() || '/';
-  return ROUTE_ALIASES[cleanedPath] ?? 'overview';
+  return Object.hasOwn(ROUTE_ALIASES, cleanedPath) ? ROUTE_ALIASES[cleanedPath]! : 'overview';
 }
 
 export function getCurrentRoute(): AppRouteId {

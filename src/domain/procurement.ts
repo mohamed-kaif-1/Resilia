@@ -36,6 +36,16 @@ export function planProcurement(input: ProcurementPlanInput): ProcurementPlanRes
     horizonHours,
   } = input;
 
+  if (!Number.isInteger(orderPlacedHour) || orderPlacedHour < 0) {
+    throw new Error(
+      `orderPlacedHour must be a finite non-negative integer, received: ${String(orderPlacedHour)}`,
+    );
+  }
+  if (!Number.isInteger(leadTimeHours) || leadTimeHours < 0) {
+    throw new Error(
+      `leadTimeHours must be a finite non-negative integer, received: ${String(leadTimeHours)}`,
+    );
+  }
   if (!Number.isInteger(lotMultiple) || lotMultiple < 1) {
     throw new Error(`lotMultiple must be an integer >= 1, received: ${String(lotMultiple)}`);
   }
@@ -54,7 +64,13 @@ export function planProcurement(input: ProcurementPlanInput): ProcurementPlanRes
   let postEtaDemandUnits = 0;
 
   for (let h = 0; h < effectiveLength; h++) {
-    const unmet = Math.max(0, netUnmetNeedTimeline[h]!);
+    const rawUnmet = netUnmetNeedTimeline[h]!;
+    if (!Number.isFinite(rawUnmet)) {
+      throw new Error(
+        `netUnmetNeedTimeline[${h}] must be a finite number, received: ${String(rawUnmet)}`,
+      );
+    }
+    const unmet = Math.max(0, rawUnmet);
     if (unmet > 0 && firstShortageHour === null) {
       firstShortageHour = h;
     }

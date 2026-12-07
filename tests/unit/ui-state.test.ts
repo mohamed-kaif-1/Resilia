@@ -1,8 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { ErrorBoundary } from '../../src/App';
 import { evaluateDashboardScenario } from '../../src/domain/engine';
 import { GOLDEN_VERIFY_BEFORE_TRANSFER } from '../../src/fixtures/golden';
 import { createGoldenScenario, PAIRED_BENCHMARK_SCENARIOS } from '../../src/fixtures/scenarios';
-import { resolveRouteFromStrings, routeHref } from '../../src/state/router';
+import {
+  getRouteDefinition,
+  resolveRouteFromStrings,
+  routeHref,
+} from '../../src/state/router';
+import {
+  validateCountInput,
+  validateHourInput,
+} from '../../src/state/simulationStore';
 import {
   derivePrimaryShortageCase,
   findDefaultPairKey,
@@ -162,5 +173,54 @@ describe('UI routing and presentation state helpers', () => {
   it('maps technical reason codes to plain-language labels', () => {
     expect(formatReasonPlainLabel('RESIDUAL_GAP')).toBe('Remaining unmet need');
     expect(formatReasonPlainLabel('STALE_COUNT')).toBe('Stock count needs updating');
+  });
+
+  it('validates count and hour inputs strictly as non-negative ASCII integer strings', () => {
+    for (const bad of ['1e2', '+80', '0x50', '-0', '', '-1', '1.5']) {
+      const countRes = validateCountInput(bad);
+      expect(countRes.value, `Expected count "${bad}" to be rejected`).toBeNull();
+      expect(countRes.error).not.toBeNull();
+
+      const hourRes = validateHourInput(bad, 72);
+      expect(hourRes.value, `Expected hour "${bad}" to be rejected`).toBeNull();
+      expect(hourRes.error).not.toBeNull();
+    }
+
+    expect(validateCountInput('0')).toEqual({ value: 0, error: null });
+    expect(validateCountInput('80')).toEqual({ value: 80, error: null });
+    expect(validateHourInput('0', 72)).toEqual({ value: 0, error: null });
+    expect(validateHourInput('72', 72)).toEqual({ value: 72, error: null });
+    expect(validateHourInput('73', 72).value).toBeNull();
+  });
+
+  it('guards route resolution against prototype keys and exposes route definitions', () => {
+    expect(resolveRouteFromStrings('#/__proto__', '/constructor')).toBe('overview');
+    expect(resolveRouteFromStrings('', '/constructor')).toBe('overview');
+    expect(getRouteDefinition('forecasts').pageTitle).toBe('Stock forecast');
+    expect(getRouteDefinition('overview').pageTitle).toBe('Overview');
+  });
+
+  it('SEC-02: ErrorBoundary derives error state and renders a sanitized fallback without stack or internal details', () => {
+    expect(ErrorBoundary.getDerivedStateFromError()).toEqual({ hasError: true });
+
+    const boundary = new ErrorBoundary({
+      children: createElement('div', null, 'ok'),
+    });
+
+    const normalHtml = renderToStaticMarkup(createElement('div', null, boundary.render()));
+    expect(normalHtml).toBe('<div><div>ok</div></div>');
+
+    const devLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    boundary.componentDidCatch(new Error('render failed'), { componentStack: 'at Boom' });
+    boundary.state = { hasError: true };
+
+    const fallbackHtml = renderToStaticMarkup(createElement('div', null, boundary.render()));
+    expect(fallbackHtml).toContain('role="alert"');
+    expect(fallbackHtml).toContain('Something went wrong');
+    expect(fallbackHtml).toContain('Return to overview');
+    expect(fallbackHtml).not.toMatch(/TypeError|ReferenceError|Error:|stack|\bat\s+\S+\s*\(/i);
+    // Dev builds must stay diagnosable even though the DOM fallback is sanitized.
+    expect(devLog).toHaveBeenCalled();
+    devLog.mockRestore();
   });
 });

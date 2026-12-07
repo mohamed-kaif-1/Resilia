@@ -3,9 +3,13 @@ import {
   MAX_FACILITIES,
   MAX_HISTORY_DAYS,
   MAX_HORIZON_HOURS,
+  MAX_HOUR_VALUE,
   MAX_LOTS,
   MAX_MEDICINES,
   MAX_PROCUREMENTS,
+  MAX_PROTECTION_WINDOW_HOURS,
+  MAX_QUANTITY,
+  MAX_RESERVE_RULES,
   MAX_ROUTES,
   VALID_STORAGE_TYPES,
   type MissingDataSummary,
@@ -72,6 +76,9 @@ export function normalizeHourToIsoUtc(originIsoUtc: string, hour: number): strin
   if (!isNonNegativeInt(hour)) {
     throw new Error(`Hour must be a non-negative integer, received: ${String(hour)}`);
   }
+  if (hour > MAX_HOUR_VALUE) {
+    throw new Error(`Hour (${hour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`);
+  }
   const originMs = Date.parse(originIsoUtc);
   return new Date(originMs + hour * 3600_000).toISOString();
 }
@@ -135,6 +142,12 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
   }
   if (!isNonNegativeInt(input.asOfHour)) {
     pushIssue('asOfHour', 'INVALID_HOUR', 'asOfHour must be a non-negative integer.');
+  } else if (input.asOfHour > MAX_HOUR_VALUE) {
+    pushIssue(
+      'asOfHour',
+      'BOUND_EXCEEDED',
+      `asOfHour (${input.asOfHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+    );
   }
   if (!isPositiveInt(input.horizonHours)) {
     pushIssue('horizonHours', 'INVALID_HORIZON', 'horizonHours must be an integer >= 1.');
@@ -146,19 +159,35 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
     );
   }
 
-  if (input.dispatchCutoffHour !== undefined && !isNonNegativeInt(input.dispatchCutoffHour)) {
-    pushIssue(
-      'dispatchCutoffHour',
-      'INVALID_HOUR',
-      'dispatchCutoffHour must be a non-negative integer.',
-    );
+  if (input.dispatchCutoffHour !== undefined) {
+    if (!isNonNegativeInt(input.dispatchCutoffHour)) {
+      pushIssue(
+        'dispatchCutoffHour',
+        'INVALID_HOUR',
+        'dispatchCutoffHour must be a non-negative integer.',
+      );
+    } else if (input.dispatchCutoffHour > MAX_HOUR_VALUE) {
+      pushIssue(
+        'dispatchCutoffHour',
+        'BOUND_EXCEEDED',
+        `dispatchCutoffHour (${input.dispatchCutoffHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+      );
+    }
   }
-  if (input.staleThresholdHours !== undefined && !isNonNegativeInt(input.staleThresholdHours)) {
-    pushIssue(
-      'staleThresholdHours',
-      'INVALID_HOUR',
-      'staleThresholdHours must be a non-negative integer.',
-    );
+  if (input.staleThresholdHours !== undefined) {
+    if (!isNonNegativeInt(input.staleThresholdHours)) {
+      pushIssue(
+        'staleThresholdHours',
+        'INVALID_HOUR',
+        'staleThresholdHours must be a non-negative integer.',
+      );
+    } else if (input.staleThresholdHours > MAX_HOUR_VALUE) {
+      pushIssue(
+        'staleThresholdHours',
+        'BOUND_EXCEEDED',
+        `staleThresholdHours (${input.staleThresholdHours}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+      );
+    }
   }
 
   // Bounds checks
@@ -209,6 +238,13 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
       'dailyUsageHistory',
       'BOUND_EXCEEDED',
       `dailyUsageHistory count (${input.dailyUsageHistory.length}) exceeds MAX_DEMAND_RECORDS (${MAX_DEMAND_RECORDS}).`,
+    );
+  }
+  if (input.reserveRules !== undefined && input.reserveRules.length > MAX_RESERVE_RULES) {
+    pushIssue(
+      'reserveRules',
+      'BOUND_EXCEEDED',
+      `reserveRules count (${input.reserveRules.length}) exceeds MAX_RESERVE_RULES (${MAX_RESERVE_RULES}).`,
     );
   }
 
@@ -273,6 +309,12 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
         'INVALID_QUANTITY',
         'minShelfLifeAfterArrivalHours must be a non-negative integer.',
       );
+    } else if (med.minShelfLifeAfterArrivalHours > MAX_HOUR_VALUE) {
+      pushIssue(
+        `${base}.minShelfLifeAfterArrivalHours`,
+        'BOUND_EXCEEDED',
+        `minShelfLifeAfterArrivalHours (${med.minShelfLifeAfterArrivalHours}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+      );
     }
   });
 
@@ -308,12 +350,24 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
         'INVALID_QUANTITY',
         'observedTotalUnits must be a non-negative integer.',
       );
+    } else if (lot.observedTotalUnits > MAX_QUANTITY) {
+      pushIssue(
+        `${base}.observedTotalUnits`,
+        'BOUND_EXCEEDED',
+        `observedTotalUnits (${lot.observedTotalUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+      );
     }
     if (!isNonNegativeInt(lot.committedUnits)) {
       pushIssue(
         `${base}.committedUnits`,
         'INVALID_QUANTITY',
         'committedUnits must be a non-negative integer.',
+      );
+    } else if (lot.committedUnits > MAX_QUANTITY) {
+      pushIssue(
+        `${base}.committedUnits`,
+        'BOUND_EXCEEDED',
+        `committedUnits (${lot.committedUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
       );
     }
     if (
@@ -333,29 +387,60 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
         'INVALID_HOUR',
         'countTimestampHour must be a non-negative integer.',
       );
-    } else if (isNonNegativeInt(input.asOfHour) && lot.countTimestampHour > input.asOfHour) {
-      pushIssue(
-        `${base}.countTimestampHour`,
-        'INVALID_RANGE',
-        `countTimestampHour (${lot.countTimestampHour}) cannot exceed asOfHour (${input.asOfHour}).`,
-      );
+    } else {
+      if (lot.countTimestampHour > MAX_HOUR_VALUE) {
+        pushIssue(
+          `${base}.countTimestampHour`,
+          'BOUND_EXCEEDED',
+          `countTimestampHour (${lot.countTimestampHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+        );
+      }
+      if (isNonNegativeInt(input.asOfHour) && lot.countTimestampHour > input.asOfHour) {
+        pushIssue(
+          `${base}.countTimestampHour`,
+          'INVALID_RANGE',
+          `countTimestampHour (${lot.countTimestampHour}) cannot exceed asOfHour (${input.asOfHour}).`,
+        );
+      }
     }
     if (!isNonNegativeInt(lot.expiryHour)) {
       pushIssue(`${base}.expiryHour`, 'INVALID_HOUR', 'expiryHour must be a non-negative integer.');
-    }
-    if (lot.plausibleLowUnits !== undefined && !isNonNegativeInt(lot.plausibleLowUnits)) {
+    } else if (lot.expiryHour > MAX_HOUR_VALUE) {
       pushIssue(
-        `${base}.plausibleLowUnits`,
-        'INVALID_QUANTITY',
-        'plausibleLowUnits must be a non-negative integer.',
+        `${base}.expiryHour`,
+        'BOUND_EXCEEDED',
+        `expiryHour (${lot.expiryHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
       );
     }
-    if (lot.plausibleHighUnits !== undefined && !isNonNegativeInt(lot.plausibleHighUnits)) {
-      pushIssue(
-        `${base}.plausibleHighUnits`,
-        'INVALID_QUANTITY',
-        'plausibleHighUnits must be a non-negative integer.',
-      );
+    if (lot.plausibleLowUnits !== undefined) {
+      if (!isNonNegativeInt(lot.plausibleLowUnits)) {
+        pushIssue(
+          `${base}.plausibleLowUnits`,
+          'INVALID_QUANTITY',
+          'plausibleLowUnits must be a non-negative integer.',
+        );
+      } else if (lot.plausibleLowUnits > MAX_QUANTITY) {
+        pushIssue(
+          `${base}.plausibleLowUnits`,
+          'BOUND_EXCEEDED',
+          `plausibleLowUnits (${lot.plausibleLowUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+        );
+      }
+    }
+    if (lot.plausibleHighUnits !== undefined) {
+      if (!isNonNegativeInt(lot.plausibleHighUnits)) {
+        pushIssue(
+          `${base}.plausibleHighUnits`,
+          'INVALID_QUANTITY',
+          'plausibleHighUnits must be a non-negative integer.',
+        );
+      } else if (lot.plausibleHighUnits > MAX_QUANTITY) {
+        pushIssue(
+          `${base}.plausibleHighUnits`,
+          'BOUND_EXCEEDED',
+          `plausibleHighUnits (${lot.plausibleHighUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+        );
+      }
     }
     if (
       lot.plausibleLowUnits !== undefined &&
@@ -370,12 +455,20 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
         `plausibleLowUnits (${lot.plausibleLowUnits}) exceeds plausibleHighUnits (${lot.plausibleHighUnits}).`,
       );
     }
-    if (lot.minimumRetainedUnits !== undefined && !isNonNegativeInt(lot.minimumRetainedUnits)) {
-      pushIssue(
-        `${base}.minimumRetainedUnits`,
-        'INVALID_QUANTITY',
-        'minimumRetainedUnits must be a non-negative integer.',
-      );
+    if (lot.minimumRetainedUnits !== undefined) {
+      if (!isNonNegativeInt(lot.minimumRetainedUnits)) {
+        pushIssue(
+          `${base}.minimumRetainedUnits`,
+          'INVALID_QUANTITY',
+          'minimumRetainedUnits must be a non-negative integer.',
+        );
+      } else if (lot.minimumRetainedUnits > MAX_QUANTITY) {
+        pushIssue(
+          `${base}.minimumRetainedUnits`,
+          'BOUND_EXCEEDED',
+          `minimumRetainedUnits (${lot.minimumRetainedUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+        );
+      }
     }
   });
 
@@ -411,13 +504,27 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
           'INVALID_QUANTITY',
           'physicalTotalUnits must be a non-negative integer.',
         );
-      }
-      if (truth.countRevealedHour !== undefined && !isNonNegativeInt(truth.countRevealedHour)) {
+      } else if (truth.physicalTotalUnits > MAX_QUANTITY) {
         pushIssue(
-          `${base}.countRevealedHour`,
-          'INVALID_HOUR',
-          'countRevealedHour must be a non-negative integer.',
+          `${base}.physicalTotalUnits`,
+          'BOUND_EXCEEDED',
+          `physicalTotalUnits (${truth.physicalTotalUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
         );
+      }
+      if (truth.countRevealedHour !== undefined) {
+        if (!isNonNegativeInt(truth.countRevealedHour)) {
+          pushIssue(
+            `${base}.countRevealedHour`,
+            'INVALID_HOUR',
+            'countRevealedHour must be a non-negative integer.',
+          );
+        } else if (truth.countRevealedHour > MAX_HOUR_VALUE) {
+          pushIssue(
+            `${base}.countRevealedHour`,
+            'BOUND_EXCEEDED',
+            `countRevealedHour (${truth.countRevealedHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+          );
+        }
       }
     });
   }
@@ -461,12 +568,24 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
     }
     if (!isPositiveInt(route.travelHours)) {
       pushIssue(`${base}.travelHours`, 'INVALID_HOUR', 'travelHours must be an integer >= 1.');
+    } else if (route.travelHours > MAX_HOUR_VALUE) {
+      pushIssue(
+        `${base}.travelHours`,
+        'BOUND_EXCEEDED',
+        `travelHours (${route.travelHours}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+      );
     }
     if (!isNonNegativeInt(route.capacityUnits)) {
       pushIssue(
         `${base}.capacityUnits`,
         'INVALID_QUANTITY',
         'capacityUnits must be a non-negative integer.',
+      );
+    } else if (route.capacityUnits > MAX_QUANTITY) {
+      pushIssue(
+        `${base}.capacityUnits`,
+        'BOUND_EXCEEDED',
+        `capacityUnits (${route.capacityUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
       );
     }
     if (route.supportedStorageTypes.length === 0) {
@@ -519,6 +638,12 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
     }
     if (!isNonNegativeInt(proc.arrivalHour)) {
       pushIssue(`${base}.arrivalHour`, 'INVALID_HOUR', 'arrivalHour must be a non-negative integer.');
+    } else if (proc.arrivalHour > MAX_HOUR_VALUE) {
+      pushIssue(
+        `${base}.arrivalHour`,
+        'BOUND_EXCEEDED',
+        `arrivalHour (${proc.arrivalHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+      );
     }
     if (!isNonNegativeInt(proc.quantityUnits)) {
       pushIssue(
@@ -526,9 +651,21 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
         'INVALID_QUANTITY',
         'quantityUnits must be a non-negative integer.',
       );
+    } else if (proc.quantityUnits > MAX_QUANTITY) {
+      pushIssue(
+        `${base}.quantityUnits`,
+        'BOUND_EXCEEDED',
+        `quantityUnits (${proc.quantityUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+      );
     }
     if (!isNonNegativeInt(proc.expiryHour)) {
       pushIssue(`${base}.expiryHour`, 'INVALID_HOUR', 'expiryHour must be a non-negative integer.');
+    } else if (proc.expiryHour > MAX_HOUR_VALUE) {
+      pushIssue(
+        `${base}.expiryHour`,
+        'BOUND_EXCEEDED',
+        `expiryHour (${proc.expiryHour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+      );
     }
     if (proc.lotId !== undefined && !isNonEmptyId(proc.lotId)) {
       pushIssue(`${base}.lotId`, 'EMPTY_ID', 'Optional lotId must be non-empty when supplied.');
@@ -567,12 +704,20 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
       );
     }
 
-    if (obs.observedUnits !== null && !isNonNegativeInt(obs.observedUnits)) {
-      pushIssue(
-        `${base}.observedUnits`,
-        'INVALID_QUANTITY',
-        'observedUnits must be null or a non-negative integer.',
-      );
+    if (obs.observedUnits !== null) {
+      if (!isNonNegativeInt(obs.observedUnits)) {
+        pushIssue(
+          `${base}.observedUnits`,
+          'INVALID_QUANTITY',
+          'observedUnits must be null or a non-negative integer.',
+        );
+      } else if (obs.observedUnits > MAX_QUANTITY) {
+        pushIssue(
+          `${base}.observedUnits`,
+          'BOUND_EXCEEDED',
+          `observedUnits (${obs.observedUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+        );
+      }
     }
 
     if (
@@ -613,18 +758,32 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
     }
     if (!isNonNegativeInt(entry.hour)) {
       pushIssue(`${base}.hour`, 'INVALID_HOUR', 'hour must be a non-negative integer.');
-    } else if (isPositiveInt(input.horizonHours) && entry.hour >= input.horizonHours) {
-      pushIssue(
-        `${base}.hour`,
-        'HOUR_OUT_OF_HORIZON',
-        `Demand hour (${entry.hour}) must be < horizonHours (${input.horizonHours}).`,
-      );
+    } else {
+      if (entry.hour > MAX_HOUR_VALUE) {
+        pushIssue(
+          `${base}.hour`,
+          'BOUND_EXCEEDED',
+          `hour (${entry.hour}) exceeds MAX_HOUR_VALUE (${MAX_HOUR_VALUE}).`,
+        );
+      } else if (isPositiveInt(input.horizonHours) && entry.hour >= input.horizonHours) {
+        pushIssue(
+          `${base}.hour`,
+          'HOUR_OUT_OF_HORIZON',
+          `Demand hour (${entry.hour}) must be < horizonHours (${input.horizonHours}).`,
+        );
+      }
     }
     if (!isNonNegativeInt(entry.demandUnits)) {
       pushIssue(
         `${base}.demandUnits`,
         'INVALID_QUANTITY',
         'demandUnits must be a non-negative integer.',
+      );
+    } else if (entry.demandUnits > MAX_QUANTITY) {
+      pushIssue(
+        `${base}.demandUnits`,
+        'BOUND_EXCEEDED',
+        `demandUnits (${entry.demandUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
       );
     }
 
@@ -665,29 +824,50 @@ export function validateScenarioInput(input: ScenarioInput): ValidationResult {
           `Unknown medicineId "${rule.medicineId}".`,
         );
       }
-      if (rule.minimumRetainedUnits !== undefined && !isNonNegativeInt(rule.minimumRetainedUnits)) {
-        pushIssue(
-          `${base}.minimumRetainedUnits`,
-          'INVALID_QUANTITY',
-          'minimumRetainedUnits must be a non-negative integer.',
-        );
+      if (rule.minimumRetainedUnits !== undefined) {
+        if (!isNonNegativeInt(rule.minimumRetainedUnits)) {
+          pushIssue(
+            `${base}.minimumRetainedUnits`,
+            'INVALID_QUANTITY',
+            'minimumRetainedUnits must be a non-negative integer.',
+          );
+        } else if (rule.minimumRetainedUnits > MAX_QUANTITY) {
+          pushIssue(
+            `${base}.minimumRetainedUnits`,
+            'BOUND_EXCEEDED',
+            `minimumRetainedUnits (${rule.minimumRetainedUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+          );
+        }
       }
-      if (
-        rule.protectionWindowHours !== undefined &&
-        !isNonNegativeInt(rule.protectionWindowHours)
-      ) {
-        pushIssue(
-          `${base}.protectionWindowHours`,
-          'INVALID_HOUR',
-          'protectionWindowHours must be a non-negative integer.',
-        );
+      if (rule.protectionWindowHours !== undefined) {
+        if (!isNonNegativeInt(rule.protectionWindowHours)) {
+          pushIssue(
+            `${base}.protectionWindowHours`,
+            'INVALID_HOUR',
+            'protectionWindowHours must be a non-negative integer.',
+          );
+        } else if (rule.protectionWindowHours > MAX_PROTECTION_WINDOW_HOURS) {
+          pushIssue(
+            `${base}.protectionWindowHours`,
+            'BOUND_EXCEEDED',
+            `protectionWindowHours (${rule.protectionWindowHours}) exceeds MAX_PROTECTION_WINDOW_HOURS (${MAX_PROTECTION_WINDOW_HOURS}).`,
+          );
+        }
       }
-      if (rule.bufferUnits !== undefined && !isNonNegativeInt(rule.bufferUnits)) {
-        pushIssue(
-          `${base}.bufferUnits`,
-          'INVALID_QUANTITY',
-          'bufferUnits must be a non-negative integer.',
-        );
+      if (rule.bufferUnits !== undefined) {
+        if (!isNonNegativeInt(rule.bufferUnits)) {
+          pushIssue(
+            `${base}.bufferUnits`,
+            'INVALID_QUANTITY',
+            'bufferUnits must be a non-negative integer.',
+          );
+        } else if (rule.bufferUnits > MAX_QUANTITY) {
+          pushIssue(
+            `${base}.bufferUnits`,
+            'BOUND_EXCEEDED',
+            `bufferUnits (${rule.bufferUnits}) exceeds MAX_QUANTITY (${MAX_QUANTITY}).`,
+          );
+        }
       }
       if (isNonEmptyId(rule.facilityId) && isNonEmptyId(rule.medicineId)) {
         const key = `${rule.facilityId}::${rule.medicineId}`;

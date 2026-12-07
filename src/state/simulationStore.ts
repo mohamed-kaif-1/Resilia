@@ -48,6 +48,49 @@ export const SCENARIO_OPTIONS: readonly HeaderScenarioOption[] = ALL_SCENARIO_EN
 export const DEFAULT_SCENARIO_ID: GoldenCaseId = 'confirmed_surplus';
 export const MAX_SIMULATED_COUNT = 10000;
 
+const ASCII_INTEGER_REGEX = /^\d+$/;
+
+export function validateCountInput(
+  raw: string,
+): { readonly value: number | null; readonly error: string | null } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { value: null, error: 'Enter a simulated stock count.' };
+  }
+  if (!ASCII_INTEGER_REGEX.test(trimmed)) {
+    return { value: null, error: 'Simulated stock count must be a whole number.' };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_SIMULATED_COUNT) {
+    return {
+      value: null,
+      error: `Enter a count between 0 and ${MAX_SIMULATED_COUNT.toLocaleString()} units.`,
+    };
+  }
+  return { value: parsed, error: null };
+}
+
+export function validateHourInput(
+  raw: string,
+  horizonHours: number,
+): { readonly value: number | null; readonly error: string | null } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { value: null, error: 'Enter a confirmation arrival hour.' };
+  }
+  if (!ASCII_INTEGER_REGEX.test(trimmed)) {
+    return { value: null, error: 'Confirmation arrival hour must be a whole number.' };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > horizonHours) {
+    return {
+      value: null,
+      error: `Enter an hour between 0 and ${horizonHours}.`,
+    };
+  }
+  return { value: parsed, error: null };
+}
+
 export function resolveScenarioEntry(scenarioId: string): SelectableScenarioEntry {
   return (
     ALL_SCENARIO_ENTRIES.find((entry) => entry.option.id === scenarioId) ?? GOLDEN_ENTRIES[0]!

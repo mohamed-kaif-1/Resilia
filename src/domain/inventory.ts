@@ -137,7 +137,7 @@ interface PairState {
   readonly medicineId: string;
   readonly key: string;
   lots: MutableLot[] | undefined;
-  demandByHour: Int32Array | undefined;
+  demandByHour: Float64Array | undefined;
   totalUnits: number;
   committedUnits: number;
   availableUnits: number;
@@ -202,10 +202,13 @@ const demandCacheByArray = new WeakMap<
   readonly HourlyDemandEntry[],
   {
     readonly horizonHours: number;
+    readonly length: number;
+    readonly firstRef: HourlyDemandEntry | undefined;
+    readonly lastRef: HourlyDemandEntry | undefined;
     readonly entries: ReadonlyArray<{
       readonly facilityId: string;
       readonly medicineId: string;
-      readonly demandByHour: Int32Array;
+      readonly demandByHour: Float64Array;
     }>;
   }
 >();
@@ -383,8 +386,17 @@ function runLedgerSimulation(
     }
   }
 
+  const demandLen = input.hourlyDemand.length;
+  const firstDemandRef = demandLen > 0 ? input.hourlyDemand[0] : undefined;
+  const lastDemandRef = demandLen > 0 ? input.hourlyDemand[demandLen - 1] : undefined;
   const cachedDemand = demandCacheByArray.get(input.hourlyDemand);
-  if (cachedDemand !== undefined && cachedDemand.horizonHours === input.horizonHours) {
+  if (
+    cachedDemand !== undefined &&
+    cachedDemand.horizonHours === input.horizonHours &&
+    cachedDemand.length === demandLen &&
+    cachedDemand.firstRef === firstDemandRef &&
+    cachedDemand.lastRef === lastDemandRef
+  ) {
     for (let i = 0; i < cachedDemand.entries.length; i++) {
       const item = cachedDemand.entries[i]!;
       registerPair(item.facilityId, item.medicineId).demandByHour = item.demandByHour;
@@ -393,7 +405,7 @@ function runLedgerSimulation(
     const demandEntries: Array<{
       readonly facilityId: string;
       readonly medicineId: string;
-      readonly demandByHour: Int32Array;
+      readonly demandByHour: Float64Array;
     }> = [];
     let lastDemandFac = '';
     let lastDemandMed = '';
@@ -410,7 +422,7 @@ function runLedgerSimulation(
       }
       if (entry.hour >= 0 && entry.hour < input.horizonHours && entry.demandUnits > 0) {
         if (pair.demandByHour === undefined) {
-          pair.demandByHour = new Int32Array(input.horizonHours);
+          pair.demandByHour = new Float64Array(input.horizonHours);
           demandEntries.push({
             facilityId: pair.facilityId,
             medicineId: pair.medicineId,
@@ -422,6 +434,9 @@ function runLedgerSimulation(
     }
     demandCacheByArray.set(input.hourlyDemand, {
       horizonHours: input.horizonHours,
+      length: demandLen,
+      firstRef: firstDemandRef,
+      lastRef: lastDemandRef,
       entries: demandEntries,
     });
   }

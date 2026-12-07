@@ -32,7 +32,7 @@ export interface MaxTransferableLotInput {
   readonly hourlyDemand?: readonly HourlyDemandEntry[];
   readonly existingTransfersByLot?: ReadonlyMap<string, number>;
   readonly defaultProtectionWindowHours?: number;
-  readonly precomputedDemandByHour?: Int32Array;
+  readonly precomputedDemandByHour?: Float64Array;
   readonly alreadyFefoSorted?: boolean;
 }
 
@@ -127,7 +127,7 @@ export function evaluateDonorReserve(input: DonorReserveEvaluationInput): DonorR
 
   const bufferUnits =
     reserveRule !== undefined && reserveRule.bufferUnits !== undefined ? reserveRule.bufferUnits : 0;
-  const demandByHour = new Array<number>(protectionWindowHours).fill(0);
+  const demandByHour = new Float64Array(protectionWindowHours);
   for (const entry of hourlyDemand) {
     if (
       entry.facilityId === facilityId &&
@@ -278,11 +278,11 @@ function computeMaxTransferableCore(input: MaxTransferableLotInput): number {
 
   const bufferUnits =
     reserveRule !== undefined && reserveRule.bufferUnits !== undefined ? reserveRule.bufferUnits : 0;
-  let demandByHour: Int32Array;
+  let demandByHour: Float64Array;
   if (input.precomputedDemandByHour !== undefined) {
     demandByHour = input.precomputedDemandByHour;
   } else {
-    demandByHour = new Int32Array(protectionWindowHours);
+    demandByHour = new Float64Array(protectionWindowHours);
     for (const entry of hourlyDemand) {
       if (
         entry.facilityId === facilityId &&

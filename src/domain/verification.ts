@@ -248,17 +248,18 @@ export function planWithVerification(input: VerificationInput): VerificationPlan
   const baseContext =
     precomputedContext !== undefined
       ? precomputedContext
-      : precomputedPrePlan !== undefined
-        ? verificationContextCache.get(precomputedPrePlan)!
-        : prepareAllocationContext({
-            facilities,
-            medicines,
-            observedLots,
-            routes,
-            requests,
-            reserveRules,
-            hourlyDemand,
-          });
+      : (precomputedPrePlan !== undefined
+          ? verificationContextCache.get(precomputedPrePlan)
+          : undefined) ??
+        prepareAllocationContext({
+          facilities,
+          medicines,
+          observedLots,
+          routes,
+          requests,
+          reserveRules,
+          hourlyDemand,
+        });
 
   const requestsByMedicine = new Map<string, ShortageRequest[]>();
   for (const lot of observedLots) {

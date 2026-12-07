@@ -155,14 +155,14 @@ export interface AllocationContext {
   readonly scratchLotsByPair: Array<readonly ObservedLot[]>;
   readonly pairReserveRules: ReadonlyArray<DonorReserveRule | undefined>;
   readonly pairDemands: ReadonlyArray<readonly HourlyDemandEntry[]>;
-  readonly pairDemandByHourCache: Map<number, ReadonlyArray<Int32Array>>;
+  readonly pairDemandByHourCache: Map<number, ReadonlyArray<Float64Array>>;
   readonly pairCount: number;
-  readonly baseRouteCapArr: Int32Array;
-  readonly baseRemLotArr: Int32Array;
-  readonly scratchRouteCap: Int32Array;
-  readonly scratchLotUnits: Int32Array;
+  readonly baseRouteCapArr: Float64Array;
+  readonly baseRemLotArr: Float64Array;
+  readonly scratchRouteCap: Float64Array;
+  readonly scratchLotUnits: Float64Array;
   readonly scratchPairVer: Int32Array;
-  readonly cachedMaxAtVer0: Int32Array;
+  readonly cachedMaxAtVer0: Float64Array;
   cachedMaxAtVer0Window: number;
   staticCandidatesByRequest?: StaticCandidateOption[][] | undefined;
   staticCandidatesAsOfHour?: number | undefined;
@@ -282,7 +282,7 @@ export function prepareAllocationContext(input: {
   const pairDemands: Array<readonly HourlyDemandEntry[]> = [];
   const baseLotsByPairArr: ObservedLot[][] = [];
   const lotPairIdx = new Int32Array(observedLots.length);
-  const baseRemLotArr = new Int32Array(observedLots.length);
+  const baseRemLotArr = new Float64Array(observedLots.length);
   for (let i = 0; i < observedLots.length; i++) {
     const lot = observedLots[i]!;
     baseRemLotArr[i] = Math.max(0, lot.observedTotalUnits - lot.committedUnits);
@@ -308,7 +308,7 @@ export function prepareAllocationContext(input: {
     });
   }
 
-  const baseRouteCapArr = new Int32Array(routes.length);
+  const baseRouteCapArr = new Float64Array(routes.length);
   for (let i = 0; i < routes.length; i++) {
     baseRouteCapArr[i] = routes[i]!.capacityUnits;
   }
@@ -338,10 +338,10 @@ export function prepareAllocationContext(input: {
     pairCount: pairReserveRules.length,
     baseRouteCapArr,
     baseRemLotArr,
-    scratchRouteCap: new Int32Array(routes.length),
-    scratchLotUnits: new Int32Array(observedLots.length),
+    scratchRouteCap: new Float64Array(routes.length),
+    scratchLotUnits: new Float64Array(observedLots.length),
     scratchPairVer: new Int32Array(pairReserveRules.length),
-    cachedMaxAtVer0: new Int32Array(observedLots.length).fill(-1),
+    cachedMaxAtVer0: new Float64Array(observedLots.length).fill(-1),
     cachedMaxAtVer0Window: -1,
   };
 }
@@ -454,19 +454,19 @@ function getOrBuildStaticCandidates(
 function getOrBuildPairDemandByHour(
   context: AllocationContext,
   defaultProtectionWindowHours: number,
-): ReadonlyArray<Int32Array> {
+): ReadonlyArray<Float64Array> {
   const cached = context.pairDemandByHourCache.get(defaultProtectionWindowHours);
   if (cached !== undefined) {
     return cached;
   }
-  const arr: Int32Array[] = new Array(context.pairCount);
+  const arr: Float64Array[] = new Array(context.pairCount);
   for (let p = 0; p < context.pairCount; p++) {
     const rule = context.pairReserveRules[p];
     const windowHours =
       rule !== undefined && rule.protectionWindowHours !== undefined
         ? rule.protectionWindowHours
         : defaultProtectionWindowHours;
-    const demandArr = new Int32Array(windowHours);
+    const demandArr = new Float64Array(windowHours);
     const entries = context.pairDemands[p]!;
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!;
@@ -597,16 +597,17 @@ export function allocateTransfersWithContext(
       );
     }
 
-    const onlyTargetLotIdx = onlyCandidateLotIdx !== undefined ? onlyCandidateLotIdx : -1;
-
-    if (onlyTargetLotIdx !== -1) {
-      const ovLot = lotOverride!.lot;
-      const entries = context.staticOptionsByLotIdx![onlyTargetLotIdx]!;
+    if (onlyCandidateLotIdx !== undefined) {
+      if (lotOverride === undefined) {
+        throw new Error('onlyCandidateLotIdx requires lotOverride to be provided.');
+      }
+      const ovLot = lotOverride.lot;
+      const entries = context.staticOptionsByLotIdx![onlyCandidateLotIdx]!;
       let remLot = Math.max(0, ovLot.observedTotalUnits - ovLot.committedUnits);
       const allocatedFromLotByLotId = new Map<string, number>();
       let lastReqIdx = -1;
       let remNeed = 0;
-      const pairIdx = context.lotPairIdx[onlyTargetLotIdx]!;
+      const pairIdx = context.lotPairIdx[onlyCandidateLotIdx]!;
       const reserveRule = context.pairReserveRules[pairIdx];
       const pairLots = lotsByPairArr[pairIdx]!;
       const pairDemand = context.pairDemands[pairIdx]!;

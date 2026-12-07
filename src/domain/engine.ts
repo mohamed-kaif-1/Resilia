@@ -76,32 +76,51 @@ function applyDashboardOverrides(
 
   let worldTruth = scenario.worldTruth;
   if (
-    worldTruth !== undefined &&
-    (overrides.revealedCountOverride !== undefined ||
-      overrides.confirmationDelayOverride !== undefined)
+    overrides.revealedCountOverride !== undefined ||
+    overrides.confirmationDelayOverride !== undefined
   ) {
     const defaultTargetLot =
       overrides.targetLotId ??
       scenario.observedLots.find((l) => l.verificationRequired === true)?.lotId ??
-      worldTruth[0]?.lotId;
+      worldTruth?.[0]?.lotId;
 
-    worldTruth = worldTruth.map((truth) => {
-      if (truth.lotId !== defaultTargetLot) {
-        return truth;
+    if (defaultTargetLot !== undefined) {
+      const existingTruth = worldTruth?.find((t) => t.lotId === defaultTargetLot);
+      if (existingTruth !== undefined) {
+        worldTruth = worldTruth!.map((truth) => {
+          if (truth.lotId !== defaultTargetLot) {
+            return truth;
+          }
+          return {
+            ...truth,
+            physicalTotalUnits:
+              overrides.revealedCountOverride !== undefined
+                ? overrides.revealedCountOverride
+                : truth.physicalTotalUnits,
+            ...(overrides.confirmationDelayOverride !== undefined
+              ? { countRevealedHour: overrides.confirmationDelayOverride }
+              : truth.countRevealedHour !== undefined
+                ? { countRevealedHour: truth.countRevealedHour }
+                : {}),
+          };
+        });
+      } else {
+        const observedLot = scenario.observedLots.find((l) => l.lotId === defaultTargetLot);
+        if (observedLot !== undefined) {
+          const synthesizedTruth: WorldLotTruth = {
+            lotId: defaultTargetLot,
+            physicalTotalUnits:
+              overrides.revealedCountOverride !== undefined
+                ? overrides.revealedCountOverride
+                : observedLot.observedTotalUnits,
+            ...(overrides.confirmationDelayOverride !== undefined
+              ? { countRevealedHour: overrides.confirmationDelayOverride }
+              : {}),
+          };
+          worldTruth = [...(worldTruth ?? []), synthesizedTruth];
+        }
       }
-      return {
-        ...truth,
-        physicalTotalUnits:
-          overrides.revealedCountOverride !== undefined
-            ? overrides.revealedCountOverride
-            : truth.physicalTotalUnits,
-        ...(overrides.confirmationDelayOverride !== undefined
-          ? { countRevealedHour: overrides.confirmationDelayOverride }
-          : truth.countRevealedHour !== undefined
-            ? { countRevealedHour: truth.countRevealedHour }
-            : {}),
-      };
-    });
+    }
   }
 
   return {
@@ -169,14 +188,22 @@ export function evaluateDashboardScenario(
   const defaultProtectionWindowHours = options.defaultProtectionWindowHours ?? 0;
   const procurementConfig = options.procurementConfig ?? DEFAULT_PROCUREMENT_CONFIG;
 
-  const expectedConfirmationHours =
-    overrides.confirmationDelayOverride !== undefined
-      ? new Map(
-          scenario.observedLots
-            .filter((l) => l.verificationRequired === true)
-            .map((l) => [l.lotId, overrides.confirmationDelayOverride!] as const),
-        )
-      : options.expectedConfirmationHours;
+  const expectedConfirmationHours = (() => {
+    if (overrides.confirmationDelayOverride === undefined) {
+      return options.expectedConfirmationHours;
+    }
+    const merged = new Map(options.expectedConfirmationHours);
+    if (overrides.targetLotId !== undefined) {
+      merged.set(overrides.targetLotId, overrides.confirmationDelayOverride);
+    } else {
+      for (const lot of scenario.observedLots) {
+        if (lot.verificationRequired === true) {
+          merged.set(lot.lotId, overrides.confirmationDelayOverride);
+        }
+      }
+    }
+    return merged;
+  })();
 
   const preVerification = planWithVerification({
     asOfHour: scenario.asOfHour,

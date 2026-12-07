@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useSimulation } from '../state/simulationStore';
 import {
+  buildVerificationRequiredLookup,
   createNameLookup,
   isObservedLotStale,
   summarizeMedicineByFacility,
@@ -18,6 +19,7 @@ export function InventoryPage() {
   const { scenario, baseline, verification, simulation } = dashboardState;
   const lookup = createNameLookup(scenario.facilities, scenario.medicines);
   const staleSet = new Set(verification.staleLotIds);
+  const verificationRequiredByLotId = buildVerificationRequiredLookup(scenario.observedLots);
   const summaryByLot = new Map(simulation.lotSummaries.map((item) => [item.lotId, item]));
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -106,6 +108,7 @@ export function InventoryPage() {
                     l.countAgeHours,
                     staleSet,
                     scenario.staleThresholdHours,
+                    verificationRequiredByLotId.get(l.lotId),
                   ),
                 ).length;
 
@@ -299,6 +302,7 @@ export function InventoryPage() {
                               lot.countAgeHours,
                               staleSet,
                               scenario.staleThresholdHours,
+                              verificationRequiredByLotId.get(lot.lotId),
                             );
                             const lotSim = summaryByLot.get(lot.lotId);
                             const activeWaste = lotSim?.expiredWasteUnits ?? lot.projectedWasteUnits;
@@ -339,6 +343,7 @@ export function InventoryPage() {
                                     <button
                                       type="button"
                                       className="btn-link-inline"
+                                      aria-label={`Verify count for batch ${lot.lotId}`}
                                       onClick={() => selectVerificationLot(lot.lotId, true)}
                                     >
                                       Verify count

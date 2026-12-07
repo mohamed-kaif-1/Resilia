@@ -8,6 +8,10 @@ export const MAX_DEMAND_RECORDS = 20000;
 export const MAX_SCENARIOS = 100;
 export const MAX_CANDIDATE_CHECKS = 100;
 export const MAX_PROCUREMENTS = 500;
+export const MAX_PROTECTION_WINDOW_HOURS = MAX_HORIZON_HOURS;
+export const MAX_QUANTITY = 1_000_000;
+export const MAX_HOUR_VALUE = 87_600;
+export const MAX_RESERVE_RULES = MAX_FACILITIES * MAX_MEDICINES;
 
 export const DEFAULT_TRAILING_WINDOW_DAYS = 7;
 export const WARMUP_DAYS = 7;
@@ -137,7 +141,7 @@ export interface ScenarioInput {
   readonly facilities: readonly Facility[];
   readonly medicines: readonly Medicine[];
   readonly observedLots: readonly ObservedLot[];
-  readonly worldTruth?: readonly WorldLotTruth[];
+  readonly worldTruth?: readonly WorldLotTruth[] | undefined;
   readonly routes: readonly Route[];
   readonly scheduledProcurements: readonly ScheduledProcurement[];
   readonly dailyUsageHistory: readonly DailyUsageObservation[];
